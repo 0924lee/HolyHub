@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import { tracePlayback } from "../diagnostics/playbackDiagnostics";
 import type {
   AccountHistoryPage, AccountIdentity, AccountSnapshot, CommentPage, Detail, HotSearchVideo, HotTagItem, Paged, PlayInfo, Post, PostCategory, RankItem, TagGroup, TopicCard, TopicDetail, User, UserDirectory, UserProfile, VideoCard,
@@ -295,6 +295,14 @@ export const api = {
   /* 更新检查：对比 GitHub Release 的 tag */
   checkUpdate: (opts?: { edition?: "tv"; currentVersion?: string }) =>
     call<UpdateInfo>("check_update", opts),
+  downloadAndroidUpdate: (expectedTag: string, onProgress: Channel<{ phase: string; percent: number | null }>) =>
+    invoke<{ ok: boolean }>("download_android_update", { expectedTag, onProgress }),
+  cancelAndroidUpdate: () => invoke<void>("cancel_android_update"),
+  desktopUpdateCapability: () => invoke<DesktopUpdateCapability | null>("desktop_update_capability"),
+  reserveDesktopUpdate: () => invoke<{ attemptId: number }>("reserve_desktop_update"),
+  installDesktopUpdate: (expectedTag: string, attemptId: number, onProgress: Channel<DesktopUpdateProgress>) =>
+    invoke<{ ok: boolean; restartRequired: boolean }>("install_desktop_update", { expectedTag, attemptId, onProgress }),
+  cancelDesktopUpdate: (attemptId: number) => invoke<boolean>("cancel_desktop_update", { attemptId }),
   openUrl: (url: string) => call<void>("open_url", { url }),
 };
 
@@ -307,12 +315,19 @@ export type UpdateAsset = {
   sha256?: string | null;
 };
 
+export type DesktopUpdateCapability = { kind: "nsis" | "app" | "deb" | "rpm" } | { pendingRestart: true };
+export type DesktopUpdateProgress = {
+  phase: "connecting" | "downloading" | "verifying" | "installing" | "ready";
+  percent: number | null;
+};
+
 export type UpdateInfo = {
   /** 当前平台对应的安装包；没有就是这次 release 没给本平台出包 */
   asset?: UpdateAsset | null;
   current: string;
   latest: string;
   tag?: string;
+  desktop_update?: boolean;
   has_update: boolean;
   url: string;
   name?: string;
