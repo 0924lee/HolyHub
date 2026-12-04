@@ -18,6 +18,8 @@ mod macos_titlebar;
 mod media;
 mod media_dns;
 mod media_prefetch;
+mod media_range;
+mod media_referer;
 mod media_stats;
 mod net;
 mod net_diag;
@@ -133,6 +135,7 @@ fn deliver_desktop_deep_link(app: &tauri::AppHandle, raw: &str) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[cfg_attr(target_env = "ohos", tauri::ohos::entry_point)]
 pub fn run() {
+    logging::install_panic_hook(net::redact_error_proxy_auth);
     let mut builder = tauri::Builder::default();
     #[cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
     if let Some(public_key) = updater::desktop::public_key() {
@@ -218,6 +221,7 @@ pub fn run() {
             }
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
+                logging::bind(&dir);
                 // 上次选择的线路（设置 → 线路）在启动时恢复
                 net::bind_base(&dir);
                 cache::bind(&dir);
@@ -227,6 +231,7 @@ pub fn run() {
                 state.session.bind(dir);
             }
             if let Ok(cache_dir) = app.path().app_cache_dir() {
+                playback_log::bind_export_dir(&cache_dir.join("exports"));
                 updater::cleanup_tv_updates(&cache_dir);
             }
             // Linux 的 <video> 由 GStreamer 播放，它只认常规 HTTP scheme；
@@ -303,12 +308,7 @@ pub fn run() {
             };
             if !origin_ok {
                 playback_log::record("security.origin_denied", serde_json::json!({"origin_null": request_origin.as_deref() == Some("null")}));
-                responder.respond(
-                    tauri::http::Response::builder()
-                        .status(403)
-                        .body(b"origin denied".to_vec())
-                        .unwrap(),
-                );
+                responder.respond(media::respond(403, "text/plain", b"origin denied".to_vec(), "no-store"));
                 return;
             }
             let uri = request.uri().clone();
@@ -351,6 +351,8 @@ pub fn run() {
             set_back_intercept,
             playback_log::playback_log_status,
             playback_log::playback_log_set,
+            playback_log::playback_log_set_limit,
+            playback_log::playback_log_clear,
             playback_log::playback_log_write,
             playback_log::playback_log_read,
             playback_log::playback_log_export_full,
