@@ -8,12 +8,12 @@ const LOCK_APPROACH_PX = 22;
 const LOCK_RETREAT_PX = 14;
 const LOCK_APPROACH_SIDE_PX = 88;
 const LOCK_ZONE_FRACTION = .36;
-const LOCK_IN_ZONE_TRAVEL_PX = 8;
+const LOCK_IN_ZONE_TRAVEL_PX = 15;
 export const SIDE_ZONE_FRACTION = 0.30;
 export type GestureZone = "left" | "center" | "right";
 export type MobileGestureCue =
   | { kind: "jump"; zone: "left" | "right"; seconds: number }
-  | { kind: "fast"; rate: number; armed: boolean };
+  | { kind: "fast"; rate: number; armed: boolean; canDecrease: boolean; canIncrease: boolean };
 export type SpeedHold = {
   step: number;
   anchorX: number;
@@ -49,9 +49,9 @@ export function clampGestureSeek(time: number, duration: number) {
   return Math.max(0, Math.min(duration - 0.4, time));
 }
 
-export function startSpeedHold(point: HoldPoint, baseRate: number): SpeedHold {
+export function startSpeedHold(point: HoldPoint, step: number): SpeedHold {
   return {
-    step: baseRate >= 2 ? 2 : 1,
+    step,
     anchorX: point.x,
     extremeX: point.x,
     direction: 0,
@@ -63,7 +63,9 @@ export function startSpeedHold(point: HoldPoint, baseRate: number): SpeedHold {
   };
 }
 
-function trackSpeedDetent(hold: SpeedHold, x: number) {
+type SpeedDetent = Pick<SpeedHold, "step" | "anchorX" | "extremeX" | "direction">;
+
+function trackSpeedDetent(hold: SpeedDetent, x: number, maxStep: number, notchPx: number): SpeedDetent {
   let { anchorX, extremeX, direction } = hold;
   const fromExtreme = x - extremeX;
   // Small jitter keeps the current direction; a real turn counts from the peak, not the old detent.
@@ -72,22 +74,32 @@ function trackSpeedDetent(hold: SpeedHold, x: number) {
     direction = fromExtreme > 0 ? 1 : -1;
   }
   if ((x - extremeX) * direction > 0) extremeX = x;
-  const notches = Math.trunc((x - anchorX) / HOLD_SPEED_NOTCH_PX);
-  const maxStep = HOLD_SPEED_STEPS.length - 1;
+  const notches = Math.trunc((x - anchorX) / notchPx);
   const step = Math.max(0, Math.min(maxStep, hold.step + notches));
   const atEnd = direction === 1 && step === maxStep || direction === -1 && step === 0;
-  return { step, anchorX: atEnd ? extremeX : anchorX + (step - hold.step) * HOLD_SPEED_NOTCH_PX, extremeX, direction };
+  return { step, anchorX: atEnd ? extremeX : anchorX + (step - hold.step) * notchPx, extremeX, direction };
 }
 
-export function moveSpeedHold(hold: SpeedHold, point: HoldPoint): SpeedHold {
+export function moveSpeedHold(
+  hold: SpeedHold,
+  point: HoldPoint,
+  maxStep: number,
+  canTune: boolean,
+  notchPx = HOLD_SPEED_NOTCH_PX,
+): SpeedHold {
   const boundary = point.height * LOCK_ZONE_FRACTION;
   const inUpperZone = point.width > 0 && point.height > 0 && point.x >= 0 && point.x <= point.width
     && point.y >= 0 && point.y <= boundary;
   const lowPoint = point.y > hold.lowPoint.y ? { x: point.x, y: point.y } : hold.lowPoint;
   const upFromLow = lowPoint.y - point.y;
-  // Entry from below works across the full width. A hold begun inside still needs an upward gesture.
-  const armed = inUpperZone && (hold.armed || lowPoint.y > boundary
-    || (upFromLow >= LOCK_IN_ZONE_TRAVEL_PX && upFromLow >= Math.abs(point.x - lowPoint.x) * 1.2));
+  const dxFromLow = Math.abs(point.x - lowPoint.x);
+  // Entering from below still requires a real upward lift (preventing horizontal drags that graze the 36% line
+  // from arming lock); holds begun inside the upper zone require an intentional steep upward stroke.
+  const crossedUpFromBelow = lowPoint.y > boundary
+    && upFromLow >= LOCK_APPROACH_PX
+    && upFromLow >= dxFromLow * 0.6;
+  const liftedInsideZone = upFromLow >= LOCK_IN_ZONE_TRAVEL_PX && upFromLow >= dxFromLow * 1.2;
+  const armed = inUpperZone && (hold.armed || crossedUpFromBelow || liftedInsideZone);
   const dx = point.x - hold.laneX;
   const rise = hold.laneY - point.y;
   const approachingLock = armed || (!hold.armed && (hold.approachingLock
@@ -102,7 +114,7 @@ export function moveSpeedHold(hold: SpeedHold, point: HoldPoint): SpeedHold {
   // A retreat cancels the lock and starts a fresh horizontal move.
   const tuning = hold.approachingLock
     ? { step: hold.step, anchorX: point.x, extremeX: point.x, direction: 0 as const }
-    : trackSpeedDetent(hold, point.x);
+    : canTune ? trackSpeedDetent(hold, point.x, maxStep, notchPx) : hold;
   const steer = hold.approachingLock || (Math.abs(dx) >= 12 && (rise <= 0 || Math.abs(dx) >= rise * .84));
   if (!steer && lowPoint === hold.lowPoint && tuning.step === hold.step && tuning.anchorX === hold.anchorX
     && tuning.extremeX === hold.extremeX && tuning.direction === hold.direction) return hold;
@@ -110,8 +122,9 @@ export function moveSpeedHold(hold: SpeedHold, point: HoldPoint): SpeedHold {
     ...tuning,
     laneX: steer ? point.x : hold.laneX,
     laneY: steer ? point.y : hold.laneY,
-    // A new horizontal tuning stroke inside the zone must not count against the next straight upward stroke.
-    lowPoint: steer && inUpperZone ? { x: point.x, y: point.y } : lowPoint,
+    // Re-anchor lowPoint on horizontal tuning strokes so grazing across the boundary never accumulates into a
+    // false lock, while a deliberate straight upward lift after horizontal tuning measures from the turn point.
+    lowPoint: steer ? { x: point.x, y: point.y } : lowPoint,
     approachingLock: false,
     armed: false,
   };
