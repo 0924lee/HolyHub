@@ -16,6 +16,7 @@ import type { FeedPanel } from "./useFeedViewport";
 import "../../styles/video-details.css";
 import { tr } from "../../shared/i18n";
 import { hasPlaybackCapability } from "../../shared/lib/demoSource";
+import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
 
 function MobileTagHint() {
   const tagHint = useTagHint();
@@ -76,6 +77,7 @@ type Props = {
   setPanel: Dispatch<SetStateAction<FeedPanel>>;
   openTag: (tag: string) => void;
   openTagMenu: (selected?: string[]) => void;
+  onOpenAuthor?: () => void;
   muted: boolean;
   onToggleMuted: () => void;
   swipeEnabled: boolean;
@@ -95,16 +97,26 @@ export default function FeedItemChrome({
   landscapeVideo, capsuleOn, zoom, setZoom,
   liked, collected, likePending, collectPending, heartBurst, likeCount, collectCount,
   paused, onTogglePlay, waiting, err, scrub, barRef, barPct, playbackClock,
-  onBack, enterFs, stepDir, canStep, onLike, onFav, setPanel, openTag, openTagMenu,
+  onBack, enterFs, stepDir, canStep, onLike, onFav, setPanel, openTag, openTagMenu, onOpenAuthor,
   muted, onToggleMuted, swipeEnabled, swipeEp, onToggleSwipe, onLock,
   onBarDown, onBarMove, onBarUp, onRetryStream, toast,
 }: Props) {
-  const { capabilities, hiddenPlaybackButtons } = useStore();
+  const { capabilities, hiddenPlaybackButtons, push } = useStore();
   const isHidden = (button: PlaybackButton) => !isDesktop
     && !isPlaybackButtonAlwaysVisible(button)
     && hiddenPlaybackButtons.includes(button);
   const playbackDisabled = kind === "video" && !hasPlaybackCapability(capabilities);
   const episodes = meta.episodes;
+  const canOpenAuthor = capabilities.catalog.authors && meta.authorId > 0 && Boolean(meta.author);
+  const handleOpenAuthor = () => {
+    if (!canOpenAuthor) return;
+    if (onOpenAuthor) {
+      onOpenAuthor();
+      return;
+    }
+    setPanel(null);
+    push({ kind: "user", id: meta.authorId, name: meta.author });
+  };
   const showEpisodeControl = kind !== "video" || !capabilities.detail.episodes || !isHidden("episodePicker");
   const showPlaybackDock = showEpisodeControl || !isHidden("mute") ||
     (swipeEnabled && capabilities.detail.episodes && !isHidden("swipeEpisode")) || !isHidden("fullscreen");
@@ -236,35 +248,51 @@ export default function FeedItemChrome({
         </div>
       )}
 
-      {/* 桌面：左下信息 */}
+      {/* 桌面：底部微弱渐变护读层 + 左下信息 */}
       {!fs && !clean && isDesktop && (
-        <div className="desktop-video-meta">
-          <div className="flex items-center gap-2 min-w-0">
-            {!!meta.author && <span className="min-w-0 text-[16px] font-bold text-white tsh truncate">@{meta.author}</span>}
-            {episodes.length > 0 && (
-              <span className="shrink-0 px-1.5 py-px rounded-md text-[12px] font-bold text-white"
-                style={{ background: "rgba(255,255,255,.16)" }}>{tr("第 {0}/{1} 集", curEp, episodes.length)}</span>
-            )}
-            {hevcUrl && (
-              <Button type="button" aria-pressed={preferHevc}
-                onClick={() => { setPreferHevc(!preferHevc); toast(preferHevc ? tr("已切回标准画质") : tr("已切换高清 HEVC"), "ok"); }}
-                className={`shrink-0 min-h-0 h-[18px] px-1.5 rounded-md text-[12px] font-bold flex items-center pressable transition-colors ${preferHevc ? "bg-white text-[#191919]" : "text-white border border-white/30"}`}>
-                {preferHevc ? "HD" : tr("标清")}
+        <>
+          <div className="desktop-feed-bottom-scrim" aria-hidden="true" />
+          <div className="desktop-video-meta">
+            <div className="flex items-center gap-2 min-w-0">
+              {!!meta.author && (canOpenAuthor ? (
+                <Button type="button" onClick={handleOpenAuthor} aria-label={tr("进入 {0} 主页", meta.author)}
+                  className="desktop-video-author-btn min-w-0 text-[16px] font-bold text-white tsh truncate pressable">
+                  @{meta.author}
+                </Button>
+              ) : (
+                <span className="min-w-0 text-[16px] font-bold text-white tsh truncate">@{meta.author}</span>
+              ))}
+              {episodes.length > 0 && (kind === "video" && capabilities.detail.episodes ? (
+                <Button type="button" onClick={() => setPanel("episodes")}
+                  aria-label={tr("选集，当前第 {0}/{1} 集", curEp, episodes.length)}
+                  className="desktop-video-ep-btn shrink-0 px-1.5 py-px rounded-md text-[12px] font-bold text-white pressable">
+                  {tr("第 {0}/{1} 集", curEp, episodes.length)}
+                </Button>
+              ) : (
+                <span className="shrink-0 px-1.5 py-px rounded-md text-[12px] font-bold text-white"
+                  style={{ background: "rgba(255,255,255,.16)" }}>{tr("第 {0}/{1} 集", curEp, episodes.length)}</span>
+              ))}
+              {hevcUrl && (
+                <Button type="button" aria-pressed={preferHevc}
+                  onClick={() => { setPreferHevc(!preferHevc); toast(preferHevc ? tr("已切回标准画质") : tr("已切换高清 HEVC"), "ok"); }}
+                  className={`shrink-0 min-h-0 h-[18px] px-1.5 rounded-md text-[12px] font-bold flex items-center pressable transition-colors ${preferHevc ? "bg-white text-[#191919]" : "text-white border border-white/30"}`}>
+                  {preferHevc ? "HD" : tr("标清")}
+                </Button>
+              )}
+              {!!meta.score && (
+                <span className="shrink-0 text-[12px] font-bold hg-gold hg-ov-shadow">{tr("{0} 分", meta.score.toFixed(1))}</span>
+              )}
+            </div>
+
+            <p className="mt-1 text-[14px] leading-snug hg-ink-2 hg-ov-shadow clamp-2">{meta.title}</p>
+
+            {meta.desc && <p className="mt-1 text-[12px] leading-relaxed hg-ink-4 clamp-1">{meta.desc}</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button aria-label={tr("视频详情")} onClick={() => setPanel("detail")} className="desktop-detail-chip min-h-11 px-4 rounded-full hg-chip text-[12px] inline-flex items-center gap-1">{tr("详情与标签")}<IChevR size={13} />
               </Button>
-            )}
-            {!!meta.score && (
-              <span className="shrink-0 text-[12px] font-bold hg-gold hg-ov-shadow">{tr("{0} 分", meta.score.toFixed(1))}</span>
-            )}
+            </div>
           </div>
-
-          <p className="mt-1 text-[14px] leading-snug hg-ink-2 hg-ov-shadow clamp-2">{meta.title}</p>
-
-          {meta.desc && <p className="mt-1 text-[12px] leading-relaxed hg-ink-4 clamp-1">{meta.desc}</p>}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button aria-label={tr("视频详情")} onClick={() => setPanel("detail")} className="min-h-11 px-4 rounded-full hg-chip text-[12px] inline-flex items-center gap-1">{tr("详情与标签")}<IChevR size={13} />
-            </Button>
-          </div>
-        </div>
+        </>
       )}
 
       {/* 移动端：标题 + 详情标签 + 底部进度条（横拖画面或直拖底栏时统一突出显示下方进度条，不在屏幕中央叠进度条） */}
@@ -274,9 +302,28 @@ export default function FeedItemChrome({
           {!clean && (
             <div className={`mobile-video-meta-copy relative pb-1 flex items-center gap-2 transition-opacity duration-150 ${scrubbing ? "opacity-35" : ""}`}>
               <div className="flex-1 min-w-0">
-                {!!meta.author && <div className="mobile-video-author truncate">@{meta.author}</div>}
+                {!!meta.author && (canOpenAuthor ? (
+                  <div className="min-w-0">
+                    <Button type="button" onClick={handleOpenAuthor} aria-label={tr("进入 {0} 主页", meta.author)}
+                      className="mobile-video-author mobile-video-author-btn truncate pressable">
+                      @{meta.author}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="mobile-video-author truncate">@{meta.author}</div>
+                ))}
                 <p className="text-[15px] font-semibold leading-snug hg-ink-2 hg-ov-shadow-strong clamp-2">{meta.title}</p>
-                {kind === "video" && <div className="mobile-video-episode">{tr("第{0}集", curEp)}</div>}
+                {kind === "video" && (capabilities.detail.episodes ? (
+                  <div className="min-w-0">
+                    <Button type="button" onClick={() => setPanel("episodes")}
+                      aria-label={episodes.length > 0 ? tr("选集，当前第 {0}/{1} 集", curEp, episodes.length) : tr("选集")}
+                      className="mobile-video-episode mobile-video-episode-btn pressable">
+                      {tr("第{0}集", curEp)}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="mobile-video-episode">{tr("第{0}集", curEp)}</div>
+                ))}
                 <CurrentVideoTags tags={meta.tags} onOpen={openTag} onBlock={tag => openTagMenu([tag])} />
                 {meta.tags.length > 0 && <MobileTagHint />}
               </div>
@@ -372,11 +419,12 @@ export default function FeedItemChrome({
         </div>
       )}
       {isActive && err && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center pb-[18%] pointer-events-none">
-          <div className="rounded-[22px] px-6 py-5 flex flex-col items-center gap-3 text-[14px] text-white/95 border border-white/15 backdrop-blur-md shadow-2xl pointer-events-auto" style={{ background: "rgba(24,24,28,.82)" }}>
+        <div className="absolute inset-0 z-20 flex items-center justify-center pb-[18%] px-4 pointer-events-none">
+          <div className="max-w-[min(320px,calc(100vw-32px))] rounded-[22px] px-6 py-5 flex flex-col items-center gap-3 text-[14px] text-white/95 border border-white/15 backdrop-blur-md shadow-2xl pointer-events-auto" style={{ background: "rgba(24,24,28,.82)" }}>
             <span className="font-semibold">{tr("视频暂时无法加载")}</span>
             <span className="text-[12px] text-white/70 max-w-[240px] text-center break-all">{err}</span>
             <Button className="mt-1 min-h-10 px-6 rounded-full bg-white text-[#191919] text-[13.5px] font-semibold pressable" onClick={onRetryStream}>{tr("重试")}</Button>
+            <ErrorRecoveryActions variant="overlay" />
           </div>
         </div>
       )}

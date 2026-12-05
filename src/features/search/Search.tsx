@@ -9,6 +9,7 @@ import { useAutoLoadMore } from "../../shared/lib/useAutoLoadMore";
 import { MediaCard, Masonry, RankRow } from "../../shared/ui/cards";
 import { FilteredContent } from "../../shared/ui/FilteredContent";
 import { Empty } from "../../shared/ui/ui";
+import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
 import { useSearchResults } from "./useSearchResults";
 import { SearchTags } from "./SearchTags";
@@ -214,7 +215,12 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
 
   return (
     <div className="ios-page absolute inset-0 bg-bg flex flex-col">
-      <div className={`ios-page-heading shrink-0 ${scrolled ? "is-scrolled" : ""}`}><h1 className="ios-page-title">{tr("搜索")}</h1></div>
+      <div className={`ios-page-heading shrink-0 ${scrolled ? "is-scrolled" : ""}`}>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="ios-page-title">{tr("搜索")}</h1>
+          {isMobile && <ActiveSourcePill />}
+        </div>
+      </div>
       {/* 搜索栏 */}
       <div className="shrink-0 pb-3 flex items-center gap-2.5" >
         <Form className="ios-search-form flex-1 min-w-0 flex items-center gap-2"
@@ -355,6 +361,7 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   type RankKind = typeof RANK_TABS[number]["k"];
   type RankState = { items: RankItem[]; loadedAt: number; loading: boolean; error: string };
   const [tab, setTab] = useState<RankKind>("hot");
+  const [scrolled, setScrolled] = useState(false);
   const [states, setStates] = useState<Partial<Record<RankKind, RankState>>>({});
   const cache = useRef<Partial<Record<RankKind, RankState>>>({});
   const pending = useRef(new Set<string>());
@@ -409,29 +416,45 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   return (
     <div ref={rankSwipe.rootRef} {...rankSwipe.handlers} style={{ touchAction: "pan-y" }}
       className="ios-page is-rank-page absolute inset-0 bg-bg flex flex-col">
-      <div className="ios-subpage-header shrink-0 relative overflow-hidden" style={{ paddingTop: "var(--sat, 0px)" }}>
-        <div className="absolute inset-0 pointer-events-none" style={{ background: "radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)", opacity: 0.32 }} />
-        <div className="ios-subpage-inner relative">
-          <div className="ios-subpage-bar">
-            {showBack && <Button aria-label={tr("返回")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>}
-            <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><ITrophy size={19} /></span>
-            <div className="flex-1 min-w-0">
-              <h1 className="text-[17px] font-bold text-on leading-tight">{tr("排行榜")}</h1>
-              <div className="text-[12px] text-mut leading-tight mt-0.5">{tr(meta.label)}{items.length ? ` · TOP ${items.length}` : ""}</div>
+      {showBack ? (
+        <div className="ios-subpage-header shrink-0 relative overflow-hidden" style={{ paddingTop: "var(--sat, 0px)" }}>
+          <div className="absolute inset-0 pointer-events-none" style={{ background: "radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)", opacity: 0.32 }} />
+          <div className="ios-subpage-inner relative">
+            <div className="ios-subpage-bar">
+              <Button aria-label={tr("返回")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>
+              <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><ITrophy size={19} /></span>
+              <div className="flex-1 min-w-0">
+                <h1 className="text-[17px] font-bold text-on leading-tight">{tr("排行榜")}</h1>
+                <div className="text-[12px] text-mut leading-tight mt-0.5">{tr(meta.label)}{items.length ? ` · TOP ${items.length}` : ""}</div>
+              </div>
+              <Button aria-label={tr("刷新榜单")} disabled={loading} onClick={() => void load(tab)} className="ios-nav-btn">
+                {loading ? <Loader label={tr("正在更新榜单")} className="w-4 h-4" /> : <IRefresh size={18} />}
+              </Button>
             </div>
+            <SegmentedControl className="mb-3" aria-label={tr("榜单类型")} activeIndex={tabIndex}>
+              {RANK_TABS.map((t) => (
+                <Button aria-pressed={tab === t.k} key={t.k} onClick={() => setTab(t.k)}>{tr(t.label)}</Button>
+              ))}
+            </SegmentedControl>
+          </div>
+        </div>
+      ) : (
+        <div className={`ios-page-heading shrink-0 ${scrolled ? "is-scrolled" : ""}`}>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="ios-page-title text-on">{tr("排行榜")}</h1>
             <Button aria-label={tr("刷新榜单")} disabled={loading} onClick={() => void load(tab)} className="ios-nav-btn">
               {loading ? <Loader label={tr("正在更新榜单")} className="w-4 h-4" /> : <IRefresh size={18} />}
             </Button>
           </div>
-          <SegmentedControl className="mb-3" aria-label={tr("榜单类型")} activeIndex={tabIndex}>
+          <SegmentedControl className="mt-3.5" aria-label={tr("榜单类型")} activeIndex={tabIndex}>
             {RANK_TABS.map((t) => (
               <Button aria-pressed={tab === t.k} key={t.k} onClick={() => setTab(t.k)}>{tr(t.label)}</Button>
             ))}
           </SegmentedControl>
         </div>
-      </div>
+      )}
 
-      <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8">
+      <div ref={scrollRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)} className="flex-1 scroll-y pt-3.5 pb-8">
         {err && <div role="alert" className="flex flex-wrap items-center gap-2 mb-3 text-[13px] text-danger">
           <span>{tr("榜单加载失败：{0}{1}", err, items.length > 0 ? tr("；已保留上次榜单") : "")}</span>
           <Button onClick={() => void load(tab)} disabled={loading} className="px-3 text-primary">{tr("重试")}</Button>
@@ -439,8 +462,8 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
         <section aria-label={tr(meta.label)} aria-busy={loading}>
           {items.length > 0 ? <>
             {loading && <p role="status" className="text-[12px] text-mut mb-2">{tr("正在刷新，当前显示上次榜单…")}</p>}
-            <FilteredContent items={items} scopeKey={tab}>{visible => visible.map((it) => (
-              <RankRow key={`${it.video_id}-${it.rank}`} item={it} metricMax={max}
+            <FilteredContent items={items} scopeKey={tab}>{visible => visible.map((it, index) => (
+              <RankRow key={`${it.video_id}-${it.rank}`} item={it} metricMax={max} priority={index < 4}
                 onOpen={() => push({ kind: "feed", videoIds: visible.map((x) => x.video_id), index: visible.findIndex((x) => x.video_id === it.video_id), title: tr(meta.label) })} />
             ))}</FilteredContent>
           </> : loading ? (

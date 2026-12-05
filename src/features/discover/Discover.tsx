@@ -8,8 +8,9 @@ import { MAX_BLOCKED_TAGS, MAX_PINNED_TAGS, MAX_TAG_LENGTH, useContentPreference
 import { AUTO_LOAD_EMPTY_PAGE_LIMIT, useAutoLoadMore } from "../../shared/lib/useAutoLoadMore";
 import { Masonry, MediaCard } from "../../shared/ui/cards";
 import { FilteredContent } from "../../shared/ui/FilteredContent";
-import { InplaceSearch } from "../search/InplaceSearch";
+import { InplaceSearch, useInplaceSearchShortcut } from "../search/InplaceSearch";
 import { Empty, Img } from "../../shared/ui/ui";
+import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { IBack, IFireF, ILayers, IPin, IPinF, IRefresh, ISearch, ITag } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { VideoSortMenu } from "../../shared/ui/VideoSortMenu";
@@ -122,6 +123,7 @@ export function TopicsPage({ onBack, wide }: { onBack: () => void; wide: boolean
   const scrollRef = useRef<HTMLDivElement>(null);
   const { data, loading, err, load } = useDiscoveryData("topics", api.topics);
   const items = data?.items ?? [];
+  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
 
   return (
     <div className="ios-page absolute inset-0 bg-bg flex flex-col">
@@ -146,13 +148,13 @@ export function TopicsPage({ onBack, wide }: { onBack: () => void; wide: boolean
           <Empty icon={<TopicIcon size={26} />} title={tr("专题加载失败")} sub={err} action={tr("重试")} onAction={load} />
         ) : items.length ? (
           <div className={`grid gap-3.5 ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"}`}>
-            {items.map((t) => (
+            {items.map((t, index) => (
               <Button key={t.id} onClick={() => push({ kind: "topic", slug: t.slug, name: t.title })}
                 title={t.title} className="ios-topic-card min-w-0 text-left pressable a-rise">
                 <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
-                  <Img src={t.cover} fallbacks={t.cover_fallbacks} />
+                  <Img src={t.cover} fallbacks={t.cover_fallbacks} eager={index < 4} />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                  <span className="absolute bottom-2 left-2.5 inline-flex items-center h-6 px-2.5 rounded-full bg-black/62 border border-white/15 backdrop-blur-sm text-[11.5px] font-semibold text-white/95 tabular-nums">{tr("{0} 部", t.video_count ?? 0)}</span>
+                  <span className="absolute bottom-2 left-2.5 inline-flex items-center h-6 px-2.5 rounded-full bg-black/72 border border-white/15 text-[11.5px] font-semibold text-white/95 tabular-nums">{tr("{0} 部", t.video_count ?? 0)}</span>
                 </div>
                 <div className="px-3 py-2.5">
                   <div className="text-[14px] font-semibold text-on clamp-1 leading-snug">{t.title}</div>
@@ -276,6 +278,7 @@ export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: st
     onLoadMore: loadMore,
     rootMargin: "260px",
   });
+  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
 
   return (
     <div className="ios-page absolute inset-0 bg-bg flex flex-col">
@@ -299,11 +302,11 @@ export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: st
           <div className="mb-5">
             <h2 className="text-[13.5px] font-bold text-on/90 mb-2.5">{tr("相关专题")}</h2>
             <div className="scroll-x flex gap-3 snap-x">
-              {related.map((r) => (
+              {related.map((r, index) => (
                 <Button key={r.id} onClick={() => push({ kind: "topic", slug: r.slug, name: r.title })}
                   className="ios-topic-card w-[156px] shrink-0 text-left snap-start pressable">
                   <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
-                    <Img src={r.cover} fallbacks={r.cover_fallbacks} />
+                    <Img src={r.cover} fallbacks={r.cover_fallbacks} fetchPriority={index >= 4 ? "low" : undefined} />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
                     <span className="absolute bottom-1.5 left-2 inline-flex items-center h-5 px-2 rounded-full bg-black/62 border border-white/15 text-[11px] font-semibold text-white/95 tabular-nums">{tr("{0} 部", r.video_count ?? 0)}</span>
                   </div>
@@ -429,8 +432,11 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   const { preferences, isTagPinned, togglePinnedTag } = useContentPreferences();
   const pinnedTags = preferences.pinnedTags;
   const [searching, setSearching] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const cacheKey = `${activeSource?.id ?? "default"}:${lineEpoch}`;
+  useEffect(() => { setFilterQuery(""); }, [cacheKey]);
   const sourceReady = sourceStateStatus !== "loading";
   const [state, setState] = useState<{ key: string; groups: TagGroup[] | null; loading: boolean; error: string }>(() => {
     const cached = sourceReady ? peekTagDirectory(cacheKey) : null;
@@ -492,6 +498,29 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   }, [load]);
 
   const totalTags = groups.reduce((sum, g) => sum + (g.tags?.length || 0), 0);
+  const normalizedFilter = filterQuery.trim().toLowerCase();
+  const filterTokens = useMemo(
+    () => (normalizedFilter ? normalizedFilter.split(/\s+/).filter(Boolean) : []),
+    [normalizedFilter],
+  );
+  const filterActive = filterTokens.length > 0;
+  const filteredGroups = useMemo(() => {
+    if (!filterActive) return groups;
+    const matched: TagGroup[] = [];
+    for (const group of groups) {
+      const groupName = group.name.toLowerCase();
+      const tags = group.tags.filter((tag) => {
+        const haystack = `${tag.name.toLowerCase()} ${groupName}`;
+        return filterTokens.every((token) => haystack.includes(token));
+      });
+      if (tags.length > 0) matched.push({ ...group, tags });
+    }
+    return matched;
+  }, [filterActive, filterTokens, groups]);
+  const matchedTagCount = useMemo(
+    () => filteredGroups.reduce((sum, group) => sum + group.tags.length, 0),
+    [filteredGroups],
+  );
   const togglePin = useCallback((name: string) => {
     const currentlyPinned = isTagPinned(name);
     if (!currentlyPinned && pinnedTags.length >= MAX_PINNED_TAGS) {
@@ -501,6 +530,7 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
     togglePinnedTag(name);
     toast(currentlyPinned ? tr("已取消置顶：{0}", name) : tr("已置顶标签：{0}", name), currentlyPinned ? "info" : "ok", ACTION_TOAST_SLOT);
   }, [isTagPinned, pinnedTags.length, toast, togglePinnedTag]);
+  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
 
   return (
     <div className="ios-page absolute inset-0 bg-bg flex flex-col">
@@ -519,7 +549,25 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
 
       <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8" aria-busy={loading}>
         {groups.length > 0 && <RefreshStatus loading={loading} error={err} onRetry={() => void refresh()} />}
-        {groups.length > 0 && <Surface data-pin-board className="mb-3.5 rounded-[22px] bg-s1 p-4 a-rise" aria-label={tr("置顶标签")}>
+        {groups.length > 0 && (
+          <div className="mb-3.5">
+            <LocalSearchInput
+              ref={filterInputRef}
+              value={filterQuery}
+              onChange={setFilterQuery}
+              placeholder={tr("筛选标签…")}
+              ariaLabel={tr("筛选标签")}
+              clearLabel={tr("清空筛选")}
+              data-tags-filter=""
+            />
+            {filterActive && filteredGroups.length > 0 && (
+              <p role="status" className="mt-1.5 text-[12px] text-mut tabular-nums">
+                {tr("匹配 {0} / {1} 个标签", matchedTagCount, totalTags)}
+              </p>
+            )}
+          </div>
+        )}
+        {groups.length > 0 && !filterActive && <Surface data-pin-board className="mb-3.5 rounded-[22px] bg-s1 p-4 a-rise" aria-label={tr("置顶标签")}>
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="flex items-center gap-1.5 text-[14.5px] font-bold text-on"><IPin size={15} className="text-primary" />{tr("置顶标签")}</h2>
             <span className="text-[12px] text-dim tabular-nums" aria-live="polite">{tr("{0} 个", pinnedTags.length)}</span>
@@ -534,20 +582,29 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
         ) : err && !groups.length ? (
           <Empty icon={<TagIcon size={26} />} title={tr("标签加载失败")} sub={err} action={tr("重试")} onAction={() => void refresh()} />
         ) : groups.length ? (
-          <div className={`grid gap-3.5 ${wide && groups.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{groups.map((g) => (
-            <Surface key={g.name} className="rounded-[22px] bg-s1 p-4 a-rise">
-              <div className="flex items-baseline justify-between gap-2 mb-3">
-                <h2 className="text-[14.5px] font-bold text-on">{g.name}</h2>
-                <span className="text-[12px] text-dim tabular-nums">{tr("{0} 个", g.tags?.length || 0)}</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {g.tags.map((t) => (
-                  <TagPinChip key={`${g.name}:${t.id}`} name={t.name} hotScore={t.hot_score} pinned={isTagPinned(t.name)}
-                    onOpen={() => push({ kind: "tag", tag: t.name, name: t.name })} onTogglePin={togglePin} />
-                ))}
-              </div>
-            </Surface>
-          ))}</div>
+          filterActive && filteredGroups.length === 0 ? (
+            <Empty
+              icon={<TagIcon size={26} />}
+              title={tr("未找到匹配的标签")}
+              action={tr("清空筛选")}
+              onAction={() => { setFilterQuery(""); filterInputRef.current?.focus(); }}
+            />
+          ) : (
+            <div className={`grid gap-3.5 ${wide && filteredGroups.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{filteredGroups.map((g) => (
+              <Surface key={g.name} className="rounded-[22px] bg-s1 p-4 a-rise">
+                <div className="flex items-baseline justify-between gap-2 mb-3">
+                  <h2 className="text-[14.5px] font-bold text-on">{g.name}</h2>
+                  <span className="text-[12px] text-dim tabular-nums">{tr("{0} 个", g.tags?.length || 0)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {g.tags.map((t) => (
+                    <TagPinChip key={`${g.name}:${t.id}`} name={t.name} hotScore={t.hot_score} pinned={isTagPinned(t.name)}
+                      onOpen={() => push({ kind: "tag", tag: t.name, name: t.name })} onTogglePin={togglePin} />
+                  ))}
+                </div>
+              </Surface>
+            ))}</div>
+          )
         ) : (
           <Empty icon={<TagIcon size={26} />} title={tr("暂无标签")} />
         )}

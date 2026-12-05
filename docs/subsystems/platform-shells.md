@@ -59,6 +59,14 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
   [`src-tauri/src/logging.rs`](../../src-tauri/src/logging.rs)（`install_panic_hook`、`bind`）、
   [`src/shared/ui/ScrollEdgeButtons.tsx`](../../src/shared/ui/ScrollEdgeButtons.tsx) 与
   [`src/features/settings/TvQrSyncModal.tsx`](../../src/features/settings/TvQrSyncModal.tsx)。
+- 标准版应用更新提醒、更新弹窗与关于页：[`src/shared/model/appUpdater.ts`](../../src/shared/model/appUpdater.ts)
+  （`appUpdateKey`、`dismissAppUpdate`、`useAppUpdatePromptVisible`、`openAppUpdateDialog`、`closeAppUpdateDialog`、`useAppUpdateDialog`）、
+  [`src/shared/ui/AppUpdateDot.tsx`](../../src/shared/ui/AppUpdateDot.tsx)、
+  [`src/features/settings/AppUpdatePrompt.tsx`](../../src/features/settings/AppUpdatePrompt.tsx)、
+  [`src/features/settings/UpdateDialog.tsx`](../../src/features/settings/UpdateDialog.tsx)（`UpdateDialog`、`UpdateDialogHost`）、
+  [`src/features/settings/AppUpdateSettings.tsx`](../../src/features/settings/AppUpdateSettings.tsx) 与
+  [`src/features/settings/AboutView.tsx`](../../src/features/settings/AboutView.tsx)。
+- 跨平台官方语言包与方案 A 底部快捷切换：Rust 跨平台模块 [`src-tauri/src/i18n_packs/mod.rs`](../../src-tauri/src/i18n_packs/mod.rs)（无平台 `cfg` 割裂，统一覆盖 Windows、macOS、Linux、Android、iOS 与 HarmonyOS `target_env = "ohos"`）；前端方案 A 底部浮岛胶囊 [`src/shared/ui/QuickLanguageBar.tsx`](../../src/shared/ui/QuickLanguageBar.tsx) 与 [`src/styles/quick-language-bar.css`](../../src/styles/quick-language-bar.css)，挂载于使用协议页 [`src/shared/ui/UsageAgreement.tsx`](../../src/shared/ui/UsageAgreement.tsx)、标准版启动后主壳以及 Android TV 版 [`src/tv/TvApp.tsx`](../../src/tv/TvApp.tsx)（遥控器作用域与模态隔离见 [`src/tv/remote.ts`](../../src/tv/remote.ts)）。
 
 ## 主运行时路径
 
@@ -149,6 +157,12 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
    macOS 复核磁盘上的应用版本，DEB／RPM 不允许覆盖更高版本。普通手动安装保持原有策略。
    Windows 由安装器接管退出和重启；macOS 和 Linux 安装成功后提示用户重启。
    自动检查不会关闭窗口或打断播放。
+
+### 标准版应用更新提醒、更新弹窗与关于页
+
+1. **浮窗更新提醒与红点同步**：[`AppUpdatePrompt`](../../src/features/settings/AppUpdatePrompt.tsx) 在 [`App.tsx`](../../src/app/App.tsx) 的 `DesktopShell`（右下角浮卡）与 `MobileShell`（顶部安全区内避让 `--sat`/`--sal`/`--sar` 及 iPhone Duo 侧边竖栏）统一挂载，当全屏、清屏、锁屏、登录弹窗、视频源弹窗或栈顶为「设置」页时由 `suppressed` 抑制显示，且 `UpdateDialogHost` 打开期间自动隐藏。用户点击桌面「此版忽略」／`×` 或移动端「忽略」后，经 `dismissAppUpdate()` 将当前版本标识（`tag` 或 `latest`）写入 `hghubx_update_dismissed_v1` 并弹出 `toast` 提示「本版本不再显示更新提醒，可在设置中随时更新」；浮窗关闭后，桌面侧栏设置图标与移动端底栏 `TabBar`（及 iPhone Duo 竖栏）「我的」页签上的 [`AppUpdateDot`](../../src/shared/ui/AppUpdateDot.tsx) 仍保持显示直至更新或无新版本。
+2. **全局更新弹窗与仪表盘进度面板**：[`UpdateDialogHost`](../../src/features/settings/UpdateDialog.tsx) 在 [`AcceptedApp.tsx`](../../src/app/AcceptedApp.tsx) 的 `SourceGate` 中单点挂载，供浮窗「立即查看」／「查看」、设置页高亮卡片「去更新」与关于页更新条经 `openAppUpdateDialog()` 统一打开；下载／校验／安装期间以自定义 `role="progressbar"` 进度条（8px 轨道、确定态百分比与按 `asset.size` 估算的已下载／总字节读数、不定态扫光动画）配合三节点步骤轨（`1. 下载安装包 → 2. 校验完整性 → 3. 启动安装`）呈现全流程，不使用原生 `<progress>`，并分别提供完成卡片、失败恢复操作卡片及 iOS／HarmonyOS 自签提示。设置页 [`AppUpdateSettings`](../../src/features/settings/AppUpdateSettings.tsx) 在存在可用更新时切换为带发布日期／安装包体积与「去更新」按钮的高亮横幅卡片，无更新时保持常规「检查更新」行。
+3. **品牌卡关于页（桌面弹窗 / 移动全屏子页）**：[`AboutView`](../../src/features/settings/AboutView.tsx) 在桌面端及宽屏以 456px `Modal` 打开，在窄屏移动端（`isMobile && !wide`）以全屏 Portal 子页呈现（带 `.ios-subpage-header` 返回栏、`registerOverlayBack`、`useEdgeSwipeBack` 与 `useDialogFocusTrap`，硬件返回键、Escape 与左缘右滑先关闭关于页再回到设置页）。内容采用品牌头卡（Logo、点击复制 `HGhubX v{APP_VERSION} ({platform})` 的版本胶囊与内嵌更新状态／检查条）、双列「项目仓库」／「TG 反馈群」快捷瓷贴、≥44px 的「问题反馈」／「开源许可」／「使用条款与免责声明」列表行与可折叠的「非商业使用与地区说明」，点击「使用条款与免责声明」可在其上叠层打开协议弹窗。
 
 ### Android
 
@@ -260,6 +274,7 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
 
 `scripts/test-ui-feedback.mjs` 的同一组几何断言覆盖 320/390px 竖屏、667px 横屏
 （模拟左右非对称安全区）、768/1024px 平板及 1280px 桌面视口。Chromium 模拟不等同于原生设备验收。
+标准版设置页（[`Settings.tsx`](../../src/features/settings/Settings.tsx)、[`settingsSearch.ts`](../../src/features/settings/settingsSearch.ts) 与共享本地输入框 [`LocalSearchInput.tsx`](../../src/shared/ui/LocalSearchInput.tsx)）顶部提供多语言即时搜索（按本地化分组名、设置项标签与状态摘要匹配，自动展开命中分组并在无匹配时展示清空入口）；宽屏桌面端在未输入搜索词时于设置列左侧显示吸顶分组跳转栏（`.ios-settings-rail`，点击直达并展开 `#settings-<group>`，随滚动同步当前分组），移动端与窄屏维持单列布局。
 
 ### 跨平台错误边界、运行期诊断与 TV 壳契约
 
@@ -271,9 +286,15 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
    - [`ScrollEdgeButtons`](../../src/shared/ui/ScrollEdgeButtons.tsx) 通过 `safeMatches()` 安全包裹 `:focus-visible` 与 `:hover` 查询，避免不支持 `:focus-visible` 的老 WebView 抛 `SyntaxError`；除既有的频道、专题／标签详情、图文列表与详情、搜索、作者、创作者主页、「我的」与详情面板外，补齐分类（`Category`）、专题列表（`TopicsPage`）、全部标签（`TagsPage`）、排行榜（`RankPage`）、我的关注（`FollowingContent`）及设置页（`Settings`）6 个长滚动视图，并在搜索／弹窗展开时由 `active` 门控隐藏。
    - [`TvQrSyncModal`](../../src/features/settings/TvQrSyncModal.tsx) 的全屏扫码 Portal 接入 `useDialogFocusTrap`（焦点陷阱、背景兄弟节点 `inert`、关闭还原触发焦点）与 `registerOverlayBack`，`triggerTapFocus` 忽略按钮／输入框／链接等交互子控件点击以免误触发对焦光环，并在配对或同步进行中（`isBusy`）禁止关闭按钮、遮罩或返回键中断流程。
 3. **TV 端界面多语言、日志设置、焦点恢复与规范 ID**：
-   - `src/tv/` 全量接入 `tr()`/`N_()` 词条并纳入 `scripts/check-i18n.mjs` 统一校验；[`src/tv/SettingsPage.tsx`](../../src/tv/SettingsPage.tsx) 补齐「日志」分组（开关、上限档位 `LOG_LIMIT_TIERS`、清理日志与释放字节提示、路径展示）与「语言」分组（`LOCALE_OPTIONS` 实时切换并持久化）。
+   - `src/tv/` 全量接入 `tr()`/`N_()` 词条并纳入 `scripts/check-i18n.mjs` 统一校验；[`src/tv/SettingsPage.tsx`](../../src/tv/SettingsPage.tsx) 补齐「日志」分组（开关、上限档位 `LOG_LIMIT_TIERS`、清理日志与释放字节提示、路径展示）与「语言」分组（内置简体中文 + 已安装语言包秒切／卸载 + 懒加载官方语言库一键下载并校验，支持遥控器焦点导航与失败重试）。
    - TV 设置分组聚焦 ID（如 `settings-启动密码`、`settings-视频源`、`settings-日志`、`settings-语言`）与 [`src/tv/HomePage.tsx`](../../src/tv/HomePage.tsx) 片架区域使用规范稳定 `id` 与 `kind`：内置片架固定 `home-继续观看`、`home-推荐`、`home-热门`（切至英文／繁体仍保持区域标识不变），外部源频道固定使用 `ch-${idx}-${ch.id}` 避免与内置片架撞名。
    - [`TvApp`](../../src/tv/TvApp.tsx) 捕获 `removeDemoOffline` 失败并写入全局 `.tv-notice`（切源时自动清除）；[`TvSourceSwitcher`](../../src/tv/TvSourceSwitcher.tsx) 区分源加载失败（展示错误与「重试」，不误显空态）与真实空列表；[`LibraryPage`](../../src/tv/LibraryPage.tsx) 清空观看记录弹窗默认聚焦「取消」并在异步清理（`busy`）期间锁死按钮与返回键；[`BrowsePage`](../../src/tv/BrowsePage.tsx) 隐藏标签全被屏蔽的空分组；[`DetailPage`](../../src/tv/DetailPage.tsx) 与 [`PlayerPage`](../../src/tv/PlayerPage.tsx) 统一经 `focusElement()` 聚焦，[`TvModal`](../../src/tv/ui.tsx) 关闭时优先同步还原触发焦点并保留 `rAF` 兜底。
+4. **跨平台官方语言包与方案 A 底部快捷切换（不变量 14 全端对等）**：
+   - Rust 侧 [`src-tauri/src/i18n_packs/`](../../src-tauri/src/i18n_packs/mod.rs) 采用纯跨平台实现（复用标准库、`crate::net`、`ring` 与 `app_data_dir()`，不含平台 `cfg` 割裂），在 Windows、macOS、Linux、Android、iOS 与 HarmonyOS（`target_env = "ohos"`）上具备一致的下载、验签与原子持久化能力。
+   - 前端方案 A 底部浮岛胶囊（[`QuickLanguageBar.tsx`](../../src/shared/ui/QuickLanguageBar.tsx)）保持桌面端、移动端（Android／iOS／HarmonyOS）与 Android TV 三端体验对等，且不暴露任何第三方导入入口：
+     - **使用协议页**：浮岛挂在 `.hg-agreement-card` 外独立安全区以避免被卡片 `overflow: hidden` 裁切向上弹层，同时将 [`UsageAgreement.tsx`](../../src/shared/ui/UsageAgreement.tsx) 的焦点陷阱根容器 `panelRef` 上移至 `.hg-agreement`，确保键盘 `Tab` 可完整覆盖协议操作与语言列表；打开／切换语言绝不误触协议同意，按下 `Escape` 或 Android／HarmonyOS 系统返回键优先收起语言弹层。
+     - **标准版启动后主壳**：在 [`AcceptedApp.tsx`](../../src/app/AcceptedApp.tsx) 与 [`App.tsx`](../../src/app/App.tsx) 位于底部安全区（移动端抬升至 `TabBar` 上方）展示直至用户收起（写入 `hghubx_locale_bar_dismissed_v1`），进入「设置」页、全屏／清屏／锁屏播放、详情播放或打开模态弹层时自动隐藏。
+     - **Android TV 端**：在 TV 协议页与 TV 首页（以 `<nav>` 地标保护 `restoreFocus`）提供同等底部胶囊（进入设置、播放页或存在其他 `[data-tv-modal]` 时隐藏）；展开语言列表时通过 `data-tv-modal="locale-picker"` 与 `useRemoteScope` 建立独立遥控器焦点作用域，方向键在列表内移动，按返回键优先收起弹层并将焦点归还胶囊而非退出外层页面。
 
 ## 状态转换
 
