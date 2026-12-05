@@ -1,7 +1,7 @@
 import { Button, Image, Surface } from "./ios/controls";
 import React, { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { coverCandidates, isMobile } from "../api/api";
+import { coverCandidates, isMobile, platform } from "../api/api";
 import { getFullscreenElement, onFullscreenChange } from "../lib/fullscreen";
 import { Modal, useDialogTitle } from "./ios/overlays";
 export { Sheet, Modal } from "./ios/overlays";
@@ -86,7 +86,7 @@ export function registerRotatedToastHost(el: Element | null) {
   };
 }
 
-export function ToastHost() {
+export function ToastHost({ bottomOffset }: { bottomOffset?: number } = {}) {
   const toasts = useToasts();
   const [fsHost, setFsHost] = useState<Element | null>(() => getFullscreenElement());
   const registeredRotatedHost = useSyncExternalStore(subscribeRotatedHost, getRotatedToastHost);
@@ -96,15 +96,22 @@ export function ToastHost() {
      in landscape (#181). */
   const rotatedHost = fsHost ? null : (registeredRotatedHost ?? document.querySelector(".player-root.fs-landscape"));
   const host = fsHost || rotatedHost;
+  const disableBlur = platform === "android" || platform === "harmony";
+  const resolvedBottomOffset = bottomOffset ?? (isMobile ? 96 : 24);
   const content = (
     <div role="status" aria-live="polite" aria-atomic="true"
-      className="ios-toast-host absolute inset-x-0 z-[300] flex flex-col items-center gap-2 pointer-events-none px-6"
-      style={{ bottom: rotatedHost ? "96px" : isMobile ? "calc(var(--sab, 0px) + 96px)" : "24px" }}>
+      className={`ios-toast-host plat-${platform} absolute inset-x-0 z-[300] flex flex-col items-center gap-2 pointer-events-none px-6`}
+      data-rotated={rotatedHost ? "true" : undefined}
+      style={{
+        bottom: rotatedHost ? "96px" : isMobile ? `calc(var(--sab, 0px) + ${resolvedBottomOffset}px)` : `${resolvedBottomOffset}px`,
+        paddingLeft: rotatedHost ? undefined : "calc(24px + var(--sal, 0px))",
+        paddingRight: rotatedHost ? undefined : "calc(24px + var(--sar, 0px))",
+      }}>
       {toasts.map((t) =>
         t.line ? (
           <div
             key={t.id}
-            className="a-toast pointer-events-auto relative flex items-center gap-2.5 max-w-full bg-s4/80 backdrop-blur-2xl rounded-[16px] pl-2 pr-3 py-2 elev-3 ring-1 ring-white/10"
+            className={`a-toast pointer-events-auto relative flex items-center gap-2.5 max-w-full ${disableBlur ? "bg-s2" : "bg-s4/80 backdrop-blur-2xl"} rounded-[16px] pl-2 pr-3 py-2 elev-3 ring-1 ring-white/10`}
           >
             <span
               className={`grid place-items-center size-9 rounded-[12px] shrink-0 ${
@@ -139,7 +146,7 @@ export function ToastHost() {
             </div>
           </div>
         ) : (
-          <Surface key={t.id} className="a-toast pointer-events-auto flex items-center gap-2.5 max-w-full bg-s4/95 backdrop-blur-md rounded-(--r-sm) pl-3.5 pr-4 py-2.5 elev-3">
+          <Surface key={t.id} className={`a-toast pointer-events-auto flex items-center gap-2.5 max-w-full ${disableBlur ? "bg-s2" : "bg-s4/95 backdrop-blur-md"} rounded-(--r-sm) pl-3.5 pr-4 py-2.5 elev-3`}>
             {t.icon === "ok" && <ICheck size={16} className="text-mint shrink-0" />}
             {t.icon === "heart" && <IHeartF size={16} className="text-neon shrink-0" />}
             {t.icon === "star" && <IStarF size={16} className="text-amber shrink-0" />}

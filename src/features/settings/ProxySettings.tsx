@@ -12,7 +12,7 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 
 function summary(state: ProxyState | null, failed: boolean): string {
   if (!state) return failed ? tr("network.failedToReadOpenToRetry") : tr("network.loading");
-  if (state.mode === "off") return tr("network.directIgnoresSystemProxyAndEnvironment");
+  if (state.mode === "off") return isMobile ? tr("network.directIgnoresSystemProxy") : tr("network.directIgnoresSystemProxyAndEnvironment");
   if (state.effective) return `${tr(LABELS[state.mode])} · ${state.effective}`;
   return state.mode === "custom" ? tr("network.customProxy") : state.system_proxy || state.env_proxy ? tr("network.systemProxyDetected") : tr("network.systemNoProxyDetected");
 }
@@ -116,7 +116,7 @@ export function ProxySettingsOverlay({
   };
 
   const disabled = !ready || loading || !!busy;
-  const body = <div className="flex flex-col min-h-0" style={{ maxHeight: isMobile ? "74dvh" : "min(78dvh, 640px)" }}>
+  const body = <div data-sheet-body="" className="flex flex-col min-h-0 max-h-full" style={isMobile ? undefined : { maxHeight: "min(78dvh, 640px)" }}>
     <DialogHeader
       leading={<span className="ios-setting-icon" aria-hidden="true"><ILink size={16} /></span>}
       title={tr("network.proxyAccess")}
@@ -124,7 +124,7 @@ export function ProxySettingsOverlay({
       closeLabel={tr("network.closeProxySettings")}
       closeDisabled={!!busy}
     />
-    <form className="scroll-y px-5 pt-4 pb-5 space-y-4" onSubmit={(event) => { event.preventDefault(); void run("save"); }}>
+    <form className={`flex-1 min-h-0 scroll-y overflow-y-auto ${isMobile ? "px-4" : "px-5"} pt-4 pb-5 space-y-4`} onSubmit={(event) => { event.preventDefault(); void run("save"); }}>
       <p className="text-[13px] text-mut leading-relaxed">{tr("network.appliesToHghubxOnlyTestConnectivity")}</p>
       {loadError && <div role="alert" className="text-[13px] text-danger">
         {loadError}
@@ -141,13 +141,13 @@ export function ProxySettingsOverlay({
           <Input id="proxy-address" aria-label={tr("network.proxyUrl")} type={visible ? "text" : "password"} value={url}
             disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
             placeholder="http://127.0.0.1:7890" aria-invalid={!!error} aria-describedby={`proxy-address-hint${error ? " proxy-form-error" : ""}`}
-            className={`w-full min-w-0 text-[14px] ${isMobile ? "min-h-12" : ""}`} style={{ paddingRight: isMobile ? 56 : 42 }}
+            className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`} style={{ paddingRight: isMobile ? 52 : 42 }}
             onChange={event => { setUrl(event.target.value); change(); }} />
           <Button
             type="button"
             className={
               isMobile
-                ? "ios-icon-button absolute right-1 top-1/2 -translate-y-1/2 text-mut"
+                ? "absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-11 h-11 min-w-11 min-h-11 p-0 border-0 rounded-full bg-transparent shadow-none text-mut hover:text-on"
                 : "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 min-w-8 min-h-8 rounded-lg border-0 bg-transparent shadow-none text-mut hover:bg-[var(--p-hover)] hover:text-on"
             }
             onClick={() => setVisible(value => !value)} aria-label={visible ? tr("network.hideUrl") : tr("network.showUrl")} aria-pressed={visible}>
@@ -158,7 +158,7 @@ export function ProxySettingsOverlay({
           {isMobile ? tr("network.supportsHttpHttpsAndSocksOn") : tr("settings.proxyDesktopHint")}
         </p>
       </div>}
-      {mode !== "custom" && <p className="text-[13px] text-mut leading-relaxed">{mode === "system" ? tr("network.usesSystemProxyAndEnvironmentVariables") : tr("network.connectsDirectlyIgnoringSystemProxyAnd")}</p>}
+      {mode !== "custom" && <p className="text-[13px] text-mut leading-relaxed">{mode === "system" ? (isMobile ? tr("network.usesSystemProxy") : tr("network.usesSystemProxyAndEnvironmentVariables")) : (isMobile ? tr("network.connectsDirectlyIgnoringSystemProxy") : tr("network.connectsDirectlyIgnoringSystemProxyAnd"))}</p>}
       {error && <p id="proxy-form-error" role="alert" className="text-[13px] text-danger break-words">{error}</p>}
       <div role="status" aria-live="polite" className={`text-[13px] break-words ${probe && !probe.ok ? "text-danger" : "text-mut"}`}>
         {busy === "test" ? tr("network.testingCurrentDraft") : probe ? probe.ok ? tr("network.availableMs", probe.ms) : tr("network.connectionFailed", probe.error || (probe.status ? `HTTP ${probe.status}` : tr("network.pleaseCheckTheAddressAndNetwork"))) : tr("network.testingOnlyProbesTheCurrentDraft")}
@@ -171,7 +171,7 @@ export function ProxySettingsOverlay({
   </div>;
 
   return isMobile
-    ? <Sheet open={open} onClose={close} label={tr("network.proxyAccess")} dismissible={!busy}>{body}</Sheet>
+    ? <Sheet open={open} onClose={close} label={tr("network.proxyAccess")} avoidNativeKeyboard dismissible={!busy}>{body}</Sheet>
     : <Modal open={open} onClose={close} label={tr("network.proxyAccess")} width={480} dismissible={!busy}>{body}</Modal>;
 }
 

@@ -15,7 +15,8 @@ import {
   type FavoriteSnapshotScope,
 } from "../../shared/model/favoriteDetailCache";
 import { useHistory, useStore, type WatchProgress } from "../../shared/model/store";
-import { Avatar, Empty, Img, Modal, PosterGridSkeleton } from "../../shared/ui/ui";
+import { Avatar, Empty, Img, Modal, PosterGridSkeleton, Sheet } from "../../shared/ui/ui";
+import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
 import AppUpdateDot from "../../shared/ui/AppUpdateDot";
@@ -314,7 +315,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   }, []);
 
   useLayoutEffect(() => {
-    if (!filterMenuOpen) {
+    if (!filterMenuOpen || isMobile) {
       setFilterMenuPlacement((prev) => (prev.ready ? { ...prev, ready: false } : prev));
       return;
     }
@@ -329,7 +330,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   }, [filterMenuOpen, syncFilterMenuPosition]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen || isMobile) return;
     const frame = requestAnimationFrame(() => {
       const menu = filterMenuRef.current;
       (menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]')
@@ -339,7 +340,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   }, [filterMenuOpen]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen || isMobile) return;
     const closeOnOutsidePress = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!filterWrapRef.current?.contains(target) && !filterMenuRef.current?.contains(target)) setFilterMenuOpen(false);
@@ -397,6 +398,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
     let suppressTimer = 0;
     let stage: "idle" | "pulling" | "ready" = "idle";
     let pointerWindowBound = false;
+    let touchMoveBound = false;
 
     const inRefreshRegion = (target: EventTarget | null) =>
       target instanceof Element
@@ -423,12 +425,21 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       window.removeEventListener("pointercancel", onPointerCancel);
     };
 
+    const unbindTouchMove = () => {
+      if (!touchMoveBound) return;
+      touchMoveBound = false;
+      region.removeEventListener("touchmove", onTouchMove);
+      region.removeEventListener("touchend", onTouchEnd);
+      region.removeEventListener("touchcancel", onTouchCancel);
+    };
+
     const resetGesture = () => {
       tracking = false;
       activePointerId = null;
       currentPull = 0;
       armedHaptic = false;
       unbindWindowPointer();
+      unbindTouchMove();
       syncIndicatorHeight(0);
       setStage("idle");
     };
@@ -439,6 +450,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           tracking = false;
           activePointerId = null;
           unbindWindowPointer();
+          unbindTouchMove();
         }
         return;
       }
@@ -485,6 +497,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       clearClickSuppression();
       if (pullRefreshingRef.current || event.touches.length !== 1 || scroller.scrollTop > 1 || !inRefreshRegion(event.target)) {
         tracking = false;
+        unbindTouchMove();
         return;
       }
       const touch = event.touches[0];
@@ -494,6 +507,12 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       startY = touch.clientY;
       currentPull = 0;
       armedHaptic = false;
+      if (!touchMoveBound) {
+        touchMoveBound = true;
+        region.addEventListener("touchmove", onTouchMove, { passive: false });
+        region.addEventListener("touchend", onTouchEnd, { passive: true });
+        region.addEventListener("touchcancel", onTouchCancel, { passive: true });
+      }
     };
 
     const onTouchMove = (event: TouchEvent) => {
@@ -552,21 +571,27 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       event.stopPropagation();
     };
 
+    const onInterrupt = () => {
+      if (tracking || currentPull > 0 || stage !== "idle") resetGesture();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") onInterrupt();
+    };
+
     region.addEventListener("touchstart", onTouchStart, { passive: true });
-    region.addEventListener("touchmove", onTouchMove, { passive: false });
-    region.addEventListener("touchend", onTouchEnd, { passive: true });
-    region.addEventListener("touchcancel", onTouchCancel, { passive: true });
     region.addEventListener("pointerdown", onPointerDown);
     region.addEventListener("click", onClickCapture, true);
+    window.addEventListener("blur", onInterrupt);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.clearTimeout(suppressTimer);
       unbindWindowPointer();
+      unbindTouchMove();
       region.removeEventListener("touchstart", onTouchStart);
-      region.removeEventListener("touchmove", onTouchMove);
-      region.removeEventListener("touchend", onTouchEnd);
-      region.removeEventListener("touchcancel", onTouchCancel);
       region.removeEventListener("pointerdown", onPointerDown);
       region.removeEventListener("click", onClickCapture, true);
+      window.removeEventListener("blur", onInterrupt);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [active, selectionMode, tab]);
   const limitKey = tab === "history" ? "history" : showingPosts ? "favPost" : "favVideo";
@@ -913,7 +938,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
 
   const compactDesktop = wide && !isMobile;
   const showFavKindBar = favs.length > 0 || (capabilities.posts && (postFavs.length > 0 || favKind === "post"));
-  const filterPortalHost = filterMenuOpen
+  const filterPortalHost = !isMobile && filterMenuOpen
     ? (filterButtonRef.current?.closest<HTMLElement>(".ios-overlay") ?? getFullscreenElement() ?? document.body)
     : null;
   const filterMenuStyle: CSSProperties = {
@@ -941,7 +966,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   );
 
   const favKindPills = (
-    <div className="flex items-center gap-2 shrink-0" role="group" aria-label={tr("account.favoriteContentType")}>
+    <div className={`flex ${compactDesktop ? "items-center shrink-0" : "flex-wrap items-center min-w-0"} gap-2`} role="group" aria-label={tr("account.favoriteContentType")}>
       <Button aria-pressed={favKind === "video"} onClick={() => { setFavKind("video"); setManaging(false); setSelectedIds([]); setLocalQuery(""); }} className="ios-filter-pill gap-1.5">
         <span>{tr("common.video")}</span>
         <span data-favorite-short-total className="text-[12px] opacity-80 tabular-nums">{favoriteFilterData.seriesCounts.all}</span>
@@ -959,7 +984,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
     <div ref={filterWrapRef} className="relative" role="group" aria-label={tr("account.favoriteFilters")}>
       <Button ref={filterButtonRef} data-favorite-filter-trigger
         aria-label={activeFilterCount ? `${tr("account.favoriteFilters")}: ${activeFilterSummary}` : tr("account.favoriteFilters")}
-        aria-haspopup="menu" aria-expanded={filterMenuOpen} aria-controls={filterMenuOpen ? filterMenuId : undefined}
+        aria-haspopup="menu" aria-expanded={filterMenuOpen} aria-controls={!isMobile && filterMenuOpen ? filterMenuId : undefined}
         aria-pressed={activeFilterCount > 0}
         className={`ios-filter-pill ${activeFilterCount === 0 ? "is-icon" : "is-labeled"}`}
         onClick={() => setFilterMenuOpen(current => !current)}>
@@ -968,7 +993,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         )}
         <IFilter size={19} strokeWidth={1.8} />
       </Button>
-      {filterMenuOpen && filterPortalHost && createPortal(
+      {!isMobile && filterMenuOpen && filterPortalHost && createPortal(
         <div
           ref={filterMenuRef}
           id={filterMenuId}
@@ -1083,32 +1108,39 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
 
   return (
     <div className="ios-page absolute inset-0 bg-bg flex flex-col">
-      <div className={`ios-page-heading shrink-0 flex items-center gap-3 ${scrolled ? "is-scrolled" : ""}`}>
-        <div className="flex items-baseline gap-2.5 min-w-0">
-          <h1 className="ios-page-title text-on">{tr("nav.profile")}</h1>
-          {compactDesktop && !user && (
-            <span className="text-[13px] font-medium text-mut tabular-nums truncate">
-              {tr("common.favorites")} {favs.length + postFavs.length} · {tr("account.watched")} {history.length}
-            </span>
-          )}
-        </div>
-        {compactDesktop && !user && capabilities.account && (
-          <Button onClick={() => setLoginOpen(true)}
-            className="ml-auto inline-flex items-center gap-0.5 h-9 pl-3.5 pr-2.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0 pressable">
-            {tr("account.signIn2")}<IChevR size={14} />
-          </Button>
-        )}
-        {isMobile && (
-          <div className="ml-auto flex items-center gap-2">
-            <Button onClick={() => setScanOpen(true)} aria-label={tr("account.scanQr")}
-              className="ios-icon-button">
-              <IScan size={17} strokeWidth={1.7} />
-            </Button>
-            <Button onClick={() => push({ kind: "settings" })} aria-label={tr("nav.settings")} aria-describedby={updateDescription}
-              className="ios-icon-button">
-              <span className="relative inline-flex"><ISettingsF size={19} /><AppUpdateDot descriptionId={updateDescription} /></span>
-            </Button>
-          </div>
+      <div className={`ios-page-heading ${isMobile ? "ios-profile-heading" : "flex items-center gap-3"} shrink-0 ${scrolled ? "is-scrolled" : ""}`}>
+        {isMobile ? (
+          <>
+            <h1 className="ios-page-title text-on shrink-0">{tr("nav.profile")}</h1>
+            <ActiveSourcePill className="ios-profile-source-pill" />
+            <div className="ios-profile-heading-actions">
+              <Button onClick={() => setScanOpen(true)} aria-label={tr("account.scanQr")}
+                className="ios-icon-button">
+                <IScan size={17} strokeWidth={1.7} />
+              </Button>
+              <Button onClick={() => push({ kind: "settings" })} aria-label={tr("nav.settings")} aria-describedby={updateDescription}
+                className="ios-icon-button">
+                <span className="relative inline-flex"><ISettingsF size={19} /><AppUpdateDot descriptionId={updateDescription} /></span>
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h1 className="ios-page-title text-on">{tr("nav.profile")}</h1>
+              {compactDesktop && !user && (
+                <span className="text-[13px] font-medium text-mut tabular-nums truncate">
+                  {tr("common.favorites")} {favs.length + postFavs.length} · {tr("account.watched")} {history.length}
+                </span>
+              )}
+            </div>
+            {compactDesktop && !user && capabilities.account && (
+              <Button onClick={() => setLoginOpen(true)}
+                className="ml-auto inline-flex items-center gap-0.5 h-9 pl-3.5 pr-2.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0 pressable">
+                {tr("account.signIn2")}<IChevR size={14} />
+              </Button>
+            )}
+          </>
         )}
       </div>
 
@@ -1178,17 +1210,19 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         ) : !compactDesktop ? (
           capabilities.account ? (
             <Button onClick={() => setLoginOpen(true)}
-              className={`ios-account-card shrink-0 w-full text-left flex items-center gap-3.5 pressable a-rise ${!isMobile ? "!py-3 !px-4" : ""}`}>
-              <Avatar size={isMobile ? 56 : 42} icon={<IUser size={isMobile ? 26 : 20} />} hue={220} ring />
-              <div className="flex-1 min-w-0">
-                <div className="text-[16px] font-bold text-on">{tr("account.notSignedIn")}</div>
-                <div className="text-[12px] text-mut mt-0.5">{tr("account.signInToViewAccountFavorites")}</div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-[12px] text-mut">
-                  <span className="whitespace-nowrap">{tr("common.favorites")}{" "}<b className="text-on">{favs.length + postFavs.length}</b></span>
-                  <span className="whitespace-nowrap">{tr("account.watched")}{" "}<b className="text-on">{history.length}</b></span>
+              className={`ios-account-card shrink-0 w-full text-left flex ${isMobile ? "max-[420px]:flex-col max-[420px]:items-stretch" : "!py-3 !px-4"} items-center gap-3.5 pressable a-rise`}>
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <Avatar size={isMobile ? 56 : 42} icon={<IUser size={isMobile ? 26 : 20} />} hue={220} ring />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[16px] font-bold text-on">{tr("account.notSignedIn")}</div>
+                  <div className="text-[12px] text-mut mt-0.5 leading-relaxed">{tr("account.signInToViewAccountFavorites")}</div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-[12px] text-mut tabular-nums">
+                    <span className="whitespace-nowrap">{tr("common.favorites")}{" "}<b className="text-on">{favs.length + postFavs.length}</b></span>
+                    <span className="whitespace-nowrap">{tr("account.watched")}{" "}<b className="text-on">{history.length}</b></span>
+                  </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-0.5 h-9 pl-3.5 pr-2.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0">{tr("account.signIn2")}<IChevR size={14} />
+              <span className={`inline-flex items-center justify-center gap-0.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0 ${isMobile ? "min-h-10 h-10 pl-4 pr-3 max-[420px]:w-full" : "h-9 pl-3.5 pr-2.5"}`}>{tr("account.signIn2")}<IChevR size={14} />
               </span>
             </Button>
           ) : (
@@ -1334,9 +1368,9 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             {segmentedTabs}
 
             {tab === "fav" && !favoriteStateUnknown && (showFavKindBar || !isMobile) && (
-              <div className="mt-2.5 shrink-0 flex flex-wrap items-center gap-2">
+              <div className="mt-2.5 shrink-0 flex flex-wrap items-center gap-x-2 gap-y-2">
                 {showFavKindBar && favKindPills}
-                <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 min-w-0">
                   {showFavKindBar && filterControl}
                   {desktopRefreshButton}
                   {showFavKindBar && hasActiveFavItems && manageButton}
@@ -1387,11 +1421,13 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           <span role="status" className="mt-1 shrink-0 block text-[12px] text-mut">{tr("account.loadingFavorites")}</span>
         )}
 
-        {selectionMode && <div role="region" aria-label={tr("common.batchManage")} className="sticky top-0 z-20 -mx-[var(--ios-page-inset)] mt-2 shrink-0 flex items-center gap-2 border-b border-[var(--ios-edge)] bg-bg/95 px-[var(--ios-page-inset)] py-2 text-[13px] backdrop-blur">
-          <span className="font-semibold text-on tabular-nums">{tr("account.selected", selectedIds.length)}</span>
-          <Button disabled={allSelected || !ids.length} className="ml-auto min-h-11 px-2 text-primary disabled:opacity-40" onClick={selectAll}>{tr("common.selectAll")}</Button>
-          <Button className="min-h-11 px-2 text-primary" onClick={exitSelectionMode}>{tr("common.cancel")}</Button>
-          <Button variant="danger" disabled={!selectedIds.length} className="min-h-11 rounded-(--r-ctl) px-3.5" onClick={() => { setRemoveError(""); setRemoveOpen(true); }}>{tr("common.remove")}</Button>
+        {selectionMode && <div role="region" aria-label={tr("common.batchManage")} className="sticky top-0 z-20 -mx-[var(--ios-page-inset)] mt-2 shrink-0 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--ios-edge)] bg-bg/95 px-[var(--ios-page-inset)] py-2 text-[13px] backdrop-blur">
+          <span className="font-semibold text-on tabular-nums min-w-0">{tr("account.selected", selectedIds.length)}</span>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+            <Button disabled={allSelected || !ids.length} className="min-h-11 px-2 text-primary disabled:opacity-40" onClick={selectAll}>{tr("common.selectAll")}</Button>
+            <Button className="min-h-11 px-2 text-primary" onClick={exitSelectionMode}>{tr("common.cancel")}</Button>
+            <Button variant="danger" disabled={!selectedIds.length} className="min-h-11 rounded-(--r-ctl) px-3.5" onClick={() => { setRemoveError(""); setRemoveOpen(true); }}>{tr("common.remove")}</Button>
+          </div>
         </div>}
 
         <div ref={favRefreshRegionRef} data-favorite-refresh-region className="mt-3 flex-1" aria-busy={loading || syncingFavorites}>
@@ -1501,10 +1537,11 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             <Empty icon={tab === "fav" ? <IStar size={24} /> : <IClock size={24} />}
               title={tab === "fav" ? tr("account.noFavoritesYet") : tr("account.noWatchHistoryYet")}
               sub={tab === "fav" ? tr("account.bookmarkVideosOnThePlayerPage") : tr("account.videosYouWatchWillAppearHere")}
-              action={capabilities.catalog.rankings || capabilities.home || capabilities.search ? tr("account.explore") : undefined}
+              action={capabilities.catalog.rankings || capabilities.home || capabilities.search || capabilities.catalog.categories ? tr("account.explore") : undefined}
               onAction={capabilities.catalog.rankings ? () => push({ kind: "ranks" })
                 : capabilities.home ? () => setAppTab("home")
                 : capabilities.search ? () => setAppTab("search")
+                : capabilities.catalog.categories ? () => setAppTab("category")
                 : undefined} />
           )}
           {cardsCount > 0 && (filterFailedIds.length > 0 || failed.length > 0) && <div role="status" className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-mut">
@@ -1523,7 +1560,83 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         {isMobile && <div className="shrink-0 text-center text-[12px] text-dim mt-5">{tr("account.hghubxClient", APP_VERSION, platform === "android" ? "Android" : platform === "ios" ? "iOS" : platform === "harmony" ? "HarmonyOS" : platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows")}</div>}
         </div>
       </div>
-      <ScrollEdgeButtons target={scrollRef} inset="tab" active={active && !removeOpen && !clearHistoryOpen && !logoutOpen && !scanOpen && !blockedPrompt} />
+      <ScrollEdgeButtons target={scrollRef} inset="tab" active={active && !filterMenuOpen && !removeOpen && !clearHistoryOpen && !logoutOpen && !scanOpen && !blockedPrompt} />
+      {isMobile && (
+        <Sheet open={filterMenuOpen && tab === "fav" && !favoriteStateUnknown && favKind === "video" && favs.length > 0} onClose={() => setFilterMenuOpen(false)} label={tr("account.favoriteFilters")}>
+          <div className="px-4 pt-2 pb-5" role="menu" aria-label={tr("account.favoriteFilters")} onKeyDownCapture={event => {
+            const entries = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+            const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+            if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+              event.preventDefault(); event.stopPropagation();
+              const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+                : (index + (event.key === "ArrowDown" ? 1 : -1) + entries.length) % entries.length;
+              entries[next]?.focus();
+            }
+          }}>
+            <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--ios-edge)]">
+              <h2 className="text-[16px] font-bold text-on">{tr("account.favoriteFilters")}</h2>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-1">
+              <span className="text-[12.5px] font-semibold text-mut">{tr("account.watchStatus")}</span>
+              <Button type="button" data-favorite-watch-filter-option="all" role="menuitemradio" aria-checked={favFilter === "all"}
+                data-autofocus={favFilter === "all" || undefined}
+                style={{ minHeight: 44 }}
+                className={`min-h-11 px-3.5 rounded-full text-[13px] font-semibold tabular-nums ${favFilter === "all" ? "bg-pc text-on-pc font-bold" : "bg-s3 text-mut"}`}
+                onClick={() => { setFavFilter("all"); setFailedIds([]); setSelectedIds([]); }}>
+                {tr("account.any")} {favoriteFilterData.watchCounts.all}
+              </Button>
+            </div>
+            <div className="mt-1 flex flex-col gap-1">
+              {([
+                ["watching", tr("account.unwatched"), favoriteFilterData.watchCounts.watching],
+                ["watched", tr("account.caughtUp"), favoriteFilterData.watchCounts.watched],
+              ] as const).map(([key, label, count]) => (
+                <Button key={`sheet-watch-${key}`} data-favorite-watch-filter-option={key} role="menuitemradio" aria-checked={favFilter === key}
+                  data-autofocus={favFilter === key || undefined}
+                  style={{ minHeight: 44 }}
+                  className={`w-full min-h-11 px-3 rounded-[12px] flex items-center justify-between gap-3 text-[14px] ${favFilter === key ? "bg-pc text-on-pc font-bold" : "bg-transparent text-on font-semibold"}`}
+                  onClick={() => { setFavFilter(key); setFailedIds([]); setSelectedIds([]); }}>
+                  <span>{label}</span>
+                  <span className={`inline-flex items-center gap-1.5 tabular-nums text-[13px] ${favFilter === key ? "text-current" : "text-mut"}`}>
+                    {favFilter === key && <ICheck size={14} strokeWidth={2.2} aria-hidden="true" />}
+                    <span>{count}</span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-3 mt-3 pt-3 pb-1 border-t border-[var(--ios-edge)]">
+              <span className="text-[12.5px] font-semibold text-mut">{tr("account.releaseStatus")}</span>
+              <Button type="button" data-favorite-series-filter-option="all" role="menuitemradio" aria-checked={favSeriesFilter === "all"}
+                style={{ minHeight: 44 }}
+                className={`min-h-11 px-3.5 rounded-full text-[13px] font-semibold tabular-nums ${favSeriesFilter === "all" ? "bg-pc text-on-pc font-bold" : "bg-s3 text-mut"}`}
+                onClick={() => { setFavSeriesFilter("all"); setSelectedIds([]); }}>
+                {tr("account.any")} {favoriteFilterData.seriesCounts.all}
+              </Button>
+            </div>
+            <div className="mt-1 flex flex-col gap-1">
+              {([
+                ["ongoing", tr("account.ongoing"), favoriteFilterData.seriesCounts.ongoing],
+                ["finished", tr("account.completed"), favoriteFilterData.seriesCounts.finished],
+              ] as const).map(([key, label, count]) => (
+                <Button key={`sheet-series-${key}`} data-favorite-series-filter-option={key} role="menuitemradio" aria-checked={favSeriesFilter === key}
+                  style={{ minHeight: 44 }}
+                  className={`w-full min-h-11 px-3 rounded-[12px] flex items-center justify-between gap-3 text-[14px] ${favSeriesFilter === key ? "bg-pc text-on-pc font-bold" : "bg-transparent text-on font-semibold"}`}
+                  onClick={() => { setFavSeriesFilter(key); setSelectedIds([]); }}>
+                  <span>{label}</span>
+                  <span className={`inline-flex items-center gap-1.5 tabular-nums text-[13px] ${favSeriesFilter === key ? "text-current" : "text-mut"}`}>
+                    {favSeriesFilter === key && <ICheck size={14} strokeWidth={2.2} aria-hidden="true" />}
+                    <span>{count}</span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+            <Button variant="primary" style={{ minHeight: 44 }} onClick={() => setFilterMenuOpen(false)}
+              className="mt-4 w-full min-h-11 rounded-(--r-ctl) px-4 text-[14px] font-semibold">
+              {tr("common.done")}
+            </Button>
+          </div>
+        </Sheet>
+      )}
       <Modal open={clearHistoryOpen} onClose={() => { if (!clearHistoryPending.current) setClearHistoryOpen(false); }} label={tr("account.clearWatchHistory")}>
         <div className="p-5">
           <h2 className="text-[18px] font-bold">{tr("account.clearWatchHistory")}</h2>

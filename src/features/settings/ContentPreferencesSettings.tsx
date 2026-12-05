@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { isMobile } from "../../shared/api/api";
 import { MAX_BLOCKED_TAGS, MAX_TAG_LENGTH, normalizeTag, useContentPreferences } from "../../shared/model/contentPreferences";
 import { Button, Form, Input } from "../../shared/ui/ios/controls";
+import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { ConfirmDialog, Toggle } from "../../shared/ui/ui";
 import { IClose, IFilter, ITag } from "../../shared/ui/icons";
 import "../../styles/content-preferences.css";
@@ -50,7 +51,7 @@ export default function ContentPreferencesSettings() {
           <Input id={`${errorId}-add`} aria-label={tr("content.addBlockedTag")} value={value} onChange={event => { setValue(event.target.value); setError(""); }}
             placeholder={tr("content.enterFullTagNameEG")} autoComplete="off" maxLength={MAX_TAG_LENGTH} aria-invalid={!!error} aria-describedby={error ? errorId : undefined}
             className={isMobile ? "flex-1 w-full min-w-[160px]" : "flex-1 min-w-[160px] !min-h-[38px]"} />
-          <Button type="submit" variant="primary" className={isMobile ? "min-h-11 px-4 rounded-(--r-ctl)" : "min-h-[38px] px-5 shrink-0 rounded-(--r-ctl) text-[13.5px] font-semibold"}>{tr("common.add")}</Button>
+          <Button type="submit" variant="primary" className={isMobile ? "min-h-11 px-4 rounded-(--r-ctl)" : "min-h-[38px] px-5 shrink-0 rounded-(--r-ctl) text-[13.5px] font-semibold"}>{tr("content.blockTagAction")}</Button>
         </div>
         {error && <p id={errorId} role="alert" className="text-[13px] text-danger break-words">{error}</p>}
       </Form>
@@ -62,7 +63,7 @@ export default function ContentPreferencesSettings() {
           )}
         </div>
         {preferences.blockedTags.length >= 8 && (
-          <Input aria-label={tr("content.searchBlockedTags")} placeholder={tr("content.filterByTagName")} value={query} onChange={event => setQuery(event.target.value)} className="w-full" />
+          <LocalSearchInput ariaLabel={tr("content.searchBlockedTags")} placeholder={tr("content.filterByTagName")} clearLabel={tr("common.clearSearch")} value={query} onChange={setQuery} />
         )}
         {tags.length > 0 ? (
           <ul aria-label={tr("content.blockedTags")} className="content-preference-tag-list" tabIndex={0}>

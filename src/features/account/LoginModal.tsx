@@ -91,7 +91,7 @@ export default function LoginModal() {
               type="button"
               className={
                 isMobile
-                  ? "ios-icon-button absolute right-1 top-1/2 -translate-y-1/2 text-mut"
+                  ? "absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-11 h-11 min-w-11 min-h-11 p-0 border-0 rounded-full bg-transparent shadow-none text-mut hover:text-on"
                   : "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 min-w-8 min-h-8 rounded-lg border-0 bg-transparent shadow-none text-mut hover:bg-[var(--p-hover)] hover:text-on"
               }
               aria-label={showPassword ? tr("account.hidePassword") : tr("account.showPassword")}

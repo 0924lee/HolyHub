@@ -69,8 +69,17 @@ export function VideoSortMenu({ value, direction, onChange, className = "" }: {
     }
     const menuWidth = menu.offsetWidth || 168;
     const menuHeight = menu.scrollHeight || 220;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(triggerRect.right - menuWidth, vw - menuWidth - VIEWPORT_MARGIN));
-    const spaceBelow = vh - triggerRect.bottom - MENU_GAP - VIEWPORT_MARGIN;
+    const nav = wrapRef.current?.closest(".ios-tab-active")
+      ? document.querySelector<HTMLElement>(".ios-mobile-nav:not([inert])")
+      : null;
+    const navRect = nav && nav.getClientRects().length ? nav.getBoundingClientRect() : null;
+    const bottomNavTop = navRect && navRect.top > vh / 2 ? navRect.top : vh;
+    const bottomLimit = Math.min(vh, bottomNavTop) - VIEWPORT_MARGIN;
+    const preferLeftAlign = triggerRect.right - menuWidth < VIEWPORT_MARGIN
+      && triggerRect.left + menuWidth <= vw - VIEWPORT_MARGIN;
+    const rawLeft = preferLeftAlign ? triggerRect.left : triggerRect.right - menuWidth;
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, vw - menuWidth - VIEWPORT_MARGIN));
+    const spaceBelow = bottomLimit - triggerRect.bottom - MENU_GAP;
     const spaceAbove = triggerRect.top - MENU_GAP - VIEWPORT_MARGIN;
     const openBelow = spaceBelow >= menuHeight || spaceBelow >= spaceAbove;
     const side: "bottom" | "top" = openBelow ? "bottom" : "top";

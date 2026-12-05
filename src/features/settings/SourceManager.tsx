@@ -5,9 +5,10 @@ import {
 } from "../../shared/api/api";
 import { formatApiErrorReason, formatSourceImportError } from "../../shared/api/errorFormat";
 import { useStore } from "../../shared/model/store";
-import { Button, Input, Surface, TextArea } from "../../shared/ui/ios/controls";
+import { Button, Surface, TextArea } from "../../shared/ui/ios/controls";
+import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { ConfirmDialog, DialogHeader, Modal, Sheet } from "../../shared/ui/ui";
-import { IBack, ICheck, IHistory, ILink, IMore, IPin, IPinF, IRefresh, IScan } from "../../shared/ui/icons";
+import { IBack, ICheck, IClose, IHistory, ILink, IMore, IPin, IPinF, IRefresh, IScan } from "../../shared/ui/icons";
 import { tr, useLocale } from "../../shared/i18n";
 import { copyText, pasteText } from "../../shared/lib/clipboard";
 import { buildDemoOfflinePackageJson, isDemoOfflineSource } from "../../shared/lib/demoSource";
@@ -106,7 +107,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirmBatch, setConfirmBatch] = useState(false);
   const [confirmRemoveSource, setConfirmRemoveSource] = useState<InstalledSourceSummary | null>(null);
-  const [confirmRemoveError, setConfirmRemoveError] = useState("");
+  const [removeError, setRemoveError] = useState("");
   const [openMenu, setOpenMenu] = useState<OpenSourceMenu | null>(null);
   const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
   const panelRootRef = useRef<HTMLDivElement>(null);
@@ -155,7 +156,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
       setSelectedIds(new Set());
       setConfirmBatch(false);
       setConfirmRemoveSource(null);
-      setConfirmRemoveError("");
+      setRemoveError("");
       setOpenMenu(null);
       setMenuPos(null);
     }
@@ -414,7 +415,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
 
   const remove = async (id: string): Promise<boolean> => {
     setActionId(`rm:${id}`);
-    setConfirmRemoveError("");
+    setRemoveError("");
     try {
       const nextState = await api.sourceRemove(id);
       setState(nextState);
@@ -433,7 +434,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(msg);
-      setConfirmRemoveError(msg);
+      setRemoveError(msg);
       return false;
     } finally {
       setActionId("");
@@ -504,7 +505,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
   }, [openMenu, activeMenuSource]);
 
   useLayoutEffect(() => {
-    if (!openMenu || !activeMenuSource) {
+    if (isMobile || !openMenu || !activeMenuSource) {
       setMenuPos(null);
       return;
     }
@@ -577,7 +578,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
   }, [embedded, open, openMenu, organizationView, closeMenu]);
 
   useEffect(() => {
-    if (!openMenu || !activeMenuSource) return;
+    if (isMobile || !openMenu || !activeMenuSource) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
@@ -628,11 +629,108 @@ export default function SourceManager({ open, onClose, embedded = false }: {
     && (organization.groups.length > 0 || Boolean(sourceQuery.trim()) || activeFilter !== "all");
   const panelTitle = organizationView?.kind === "groups" ? tr("source.manageGroups") : organizationView?.name ?? tr("nav.sources");
   const closeHeaderPanel = organizationView ? leaveOrganization : onClose;
-  const closePanel = openMenu && activeMenuSource ? () => closeMenu(true) : closeHeaderPanel;
+  const closePanel = !isMobile && openMenu && activeMenuSource ? () => closeMenu(true) : closeHeaderPanel;
+  const menuItems = openMenu && activeMenuSource && activeMenuEntry ? (
+    <>
+      <Button
+        role="menuitem"
+        className="src-menu-item"
+        onClick={() => {
+          const wasPinned = activeMenuEntry.pinned;
+          const id = activeMenuSource.id;
+          const err = commitOrganization(prev => updateOrganizationEntry(prev, id, { pinned: !wasPinned }));
+          closeMenu(!(wasPinned && activeFilter === "pinned"));
+          if (err) toast(err, "info");
+          else if (wasPinned && activeFilter === "pinned") sourceFilterRef.current?.focus();
+        }}
+      >
+        <span className="src-menu-icon" aria-hidden="true">
+          <IPin size={15} strokeWidth={1.85} />
+        </span>
+        <span className="src-menu-label">{activeMenuEntry.pinned ? tr("source.unpin") : tr("source.pin")}</span>
+      </Button>
+      <Button
+        role="menuitem"
+        className="src-menu-item"
+        onClick={() => {
+          const trigger = openMenu.trigger;
+          const { id, name } = activeMenuSource;
+          closeMenu(false);
+          showOrganizationView({ kind: "source", id, name }, trigger);
+        }}
+      >
+        <span className="src-menu-icon" aria-hidden="true"><IEdit size={15} /></span>
+        <span className="src-menu-label">{tr("source.editNoteAndGroup")}</span>
+      </Button>
+      <Button
+        role="menuitem"
+        disabled={sourceActionsBusy}
+        className="src-menu-item"
+        onClick={() => {
+          const trigger = openMenu.trigger;
+          const src = activeMenuSource;
+          closeMenu(true);
+          void copyShareCode(src, trigger);
+        }}
+      >
+        <span className="src-menu-icon" aria-hidden="true"><ICopy size={15} /></span>
+        <span className="src-menu-label">
+          {actionId === `copy:${activeMenuSource.id}` ? tr("settings.copying") : tr("source.copyShareCode")}
+        </span>
+      </Button>
+      {activeMenuSource.updateUrls.length > 0 && (
+        <Button
+          role="menuitem"
+          disabled={sourceActionsBusy}
+          className="src-menu-item"
+          onClick={() => {
+            const id = activeMenuSource.id;
+            closeMenu(true);
+            void checkUpdate(id);
+          }}
+        >
+          <span className="src-menu-icon" aria-hidden="true"><IRefresh size={15} /></span>
+          <span className="src-menu-label">{tr("common.checkForUpdates")}</span>
+        </Button>
+      )}
+      {activeMenuSource.previousVersion && (
+        <Button
+          role="menuitem"
+          disabled={sourceActionsBusy}
+          className="src-menu-item"
+          onClick={() => {
+            const id = activeMenuSource.id;
+            closeMenu(true);
+            void rollback(id);
+          }}
+        >
+          <span className="src-menu-icon" aria-hidden="true"><IHistory size={15} /></span>
+          <span className="src-menu-label">{tr("source.rollback")}</span>
+          <span className="src-menu-hint">v{activeMenuSource.previousVersion}</span>
+        </Button>
+      )}
+      <div role="separator" className="src-menu-sep" />
+      <Button
+        role="menuitem"
+        disabled={sourceActionsBusy}
+        className="src-menu-item is-danger"
+        onClick={() => {
+          const src = activeMenuSource;
+          closeMenu(false);
+          setRemoveError("");
+          setConfirmRemoveSource(src);
+        }}
+      >
+        <span className="src-menu-icon" aria-hidden="true"><ITrash size={15} /></span>
+        <span className="src-menu-label">{tr("common.remove")}</span>
+      </Button>
+    </>
+  ) : null;
   const body = (
     <div
       ref={panelRootRef}
-      className={embedded ? "src-panel-root flex flex-col min-h-0" : "src-panel-root flex flex-col min-h-0 max-h-[82dvh]"}
+      data-sheet-body={embedded ? undefined : ""}
+      className={embedded ? "src-panel-root flex flex-col min-h-0" : `src-panel-root flex flex-col min-h-0 ${isMobile ? "max-h-full" : "max-h-[82dvh]"}`}
     >
       {!embedded ? (
         <div ref={organizationTitle} tabIndex={-1} className="shrink-0 outline-none">
@@ -672,7 +770,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
       ) : null}
 
       {organizationView && (
-        <div className={embedded ? "p-5" : "flex-1 min-h-0 scroll-y p-4"}>
+        <div className={embedded ? "p-5" : "flex-1 min-h-0 scroll-y overflow-y-auto p-4"}>
           {organizationView.kind === "groups"
             ? <SourceGroupsPanel organization={organization} commit={commitOrganization} />
             : organizationView.kind === "share"
@@ -703,7 +801,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
       <div
         ref={scrollBodyRef}
         hidden={!!organizationView}
-        className={embedded ? "px-5 py-4 space-y-4" : "flex-1 min-h-0 scroll-y p-4 space-y-4"}
+        className={embedded ? "px-5 py-4 space-y-4" : "flex-1 min-h-0 scroll-y overflow-y-auto p-4 space-y-4"}
       >
         <div className={embedded ? "rounded-(--r-md) bg-s2 border border-[var(--ios-edge)] p-4 space-y-3" : "ios-surface rounded-(--r-md) bg-s2 p-3.5 space-y-2.5"}>
           {subscription ? (
@@ -732,7 +830,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
                 placeholder={tr("source.importPlaceholder")}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                className="w-full h-20 p-2.5 rounded-(--r-sm) bg-s3 text-[12px] text-on font-mono resize-none"
+                className={`w-full h-20 p-2.5 rounded-(--r-sm) bg-s3 ${isMobile ? "text-[16px]" : "text-[12px]"} text-on font-mono resize-none`}
               />
               {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
               <Button variant="primary" disabled={busy || sourceActionsBusy || !draft.trim()} onClick={() => void doImport()} className={`${embedded ? "w-auto min-w-[148px] min-h-9" : `w-full ${isMobile ? "min-h-11" : "min-h-10"}`} px-5 text-[13px] font-semibold`}>
@@ -790,11 +888,12 @@ export default function SourceManager({ open, onClose, embedded = false }: {
             {tr("source.recentCheckResultsAreKeptFor")}
           </p>}
           {((state?.sources.length ?? 0) > 0 || !!sourceQuery) && (
-            <Input
+            <LocalSearchInput
               value={sourceQuery}
-              onChange={(e) => setSourceQuery(e.target.value)}
+              onChange={setSourceQuery}
               placeholder={tr("source.searchInstalledSources")}
-              className={`w-full ${isMobile ? "min-h-11" : ""} px-3 rounded-(--r-sm) bg-s2 text-[13px] text-on`}
+              ariaLabel={tr("source.searchInstalledSources")}
+              clearLabel={tr("common.clearSearch")}
             />
           )}
           {showFilterSelect && (
@@ -1058,7 +1157,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
           })}
         </div>
       </div>
-      {openMenu && activeMenuSource && activeMenuEntry && (
+      {!isMobile && openMenu && activeMenuSource && activeMenuEntry && (
         <div
           ref={menuRef}
           id={menuId}
@@ -1071,98 +1170,7 @@ export default function SourceManager({ open, onClose, embedded = false }: {
             : { top: 0, right: 10, opacity: 0 }}
           onKeyDown={onMenuKeyDown}
         >
-          <Button
-            role="menuitem"
-            className="src-menu-item"
-            onClick={() => {
-              const wasPinned = activeMenuEntry.pinned;
-              const id = activeMenuSource.id;
-              const err = commitOrganization(prev => updateOrganizationEntry(prev, id, { pinned: !wasPinned }));
-              closeMenu(!(wasPinned && activeFilter === "pinned"));
-              if (err) toast(err, "info");
-              else if (wasPinned && activeFilter === "pinned") sourceFilterRef.current?.focus();
-            }}
-          >
-            <span className="src-menu-icon" aria-hidden="true">
-              <IPin size={15} strokeWidth={1.85} />
-            </span>
-            <span className="src-menu-label">{activeMenuEntry.pinned ? tr("source.unpin") : tr("source.pin")}</span>
-          </Button>
-          <Button
-            role="menuitem"
-            className="src-menu-item"
-            onClick={() => {
-              const trigger = openMenu.trigger;
-              const { id, name } = activeMenuSource;
-              closeMenu(false);
-              showOrganizationView({ kind: "source", id, name }, trigger);
-            }}
-          >
-            <span className="src-menu-icon" aria-hidden="true"><IEdit size={15} /></span>
-            <span className="src-menu-label">{tr("source.editNoteAndGroup")}</span>
-          </Button>
-          <Button
-            role="menuitem"
-            disabled={sourceActionsBusy}
-            className="src-menu-item"
-            onClick={() => {
-              const trigger = openMenu.trigger;
-              const src = activeMenuSource;
-              closeMenu(true);
-              void copyShareCode(src, trigger);
-            }}
-          >
-            <span className="src-menu-icon" aria-hidden="true"><ICopy size={15} /></span>
-            <span className="src-menu-label">
-              {actionId === `copy:${activeMenuSource.id}` ? tr("settings.copying") : tr("source.copyShareCode")}
-            </span>
-          </Button>
-          {activeMenuSource.updateUrls.length > 0 && (
-            <Button
-              role="menuitem"
-              disabled={sourceActionsBusy}
-              className="src-menu-item"
-              onClick={() => {
-                const id = activeMenuSource.id;
-                closeMenu(true);
-                void checkUpdate(id);
-              }}
-            >
-              <span className="src-menu-icon" aria-hidden="true"><IRefresh size={15} /></span>
-              <span className="src-menu-label">{tr("common.checkForUpdates")}</span>
-            </Button>
-          )}
-          {activeMenuSource.previousVersion && (
-            <Button
-              role="menuitem"
-              disabled={sourceActionsBusy}
-              className="src-menu-item"
-              onClick={() => {
-                const id = activeMenuSource.id;
-                closeMenu(true);
-                void rollback(id);
-              }}
-            >
-              <span className="src-menu-icon" aria-hidden="true"><IHistory size={15} /></span>
-              <span className="src-menu-label">{tr("source.rollback")}</span>
-              <span className="src-menu-hint">v{activeMenuSource.previousVersion}</span>
-            </Button>
-          )}
-          <div role="separator" className="src-menu-sep" />
-          <Button
-            role="menuitem"
-            disabled={sourceActionsBusy}
-            className="src-menu-item is-danger"
-            onClick={() => {
-              const src = activeMenuSource;
-              closeMenu(false);
-              setConfirmRemoveError("");
-              setConfirmRemoveSource(src);
-            }}
-          >
-            <span className="src-menu-icon" aria-hidden="true"><ITrash size={15} /></span>
-            <span className="src-menu-label">{tr("common.remove")}</span>
-          </Button>
+          {menuItems}
         </div>
       )}
     </div>
@@ -1170,24 +1178,32 @@ export default function SourceManager({ open, onClose, embedded = false }: {
 
   const removeConfirmDialog = (
     <ConfirmDialog
-      open={confirmRemoveSource !== null}
-      onClose={() => { if (!actionId) { setConfirmRemoveSource(null); setConfirmRemoveError(""); } }}
-      title={tr("source.confirmRemoveTitle")}
+      open={open && !scanOpen && confirmRemoveSource !== null}
+      onClose={() => { if (!actionId) { setConfirmRemoveSource(null); setRemoveError(""); } }}
+      title={tr("source.removeSourceTitle")}
       body={
-        confirmRemoveSource
-          ? (confirmRemoveSource.active
-              ? tr("source.confirmRemoveActiveBody", confirmRemoveSource.name)
-              : tr("source.confirmRemoveBody", confirmRemoveSource.name))
-          : ""
+        confirmRemoveSource ? (
+          <>
+            <p className="break-words">{tr("source.removeSourceConfirm", confirmRemoveSource.name)}</p>
+            {confirmRemoveSource.active && (
+              <p className="mt-3 rounded-(--r-sm) bg-danger/10 ring-1 ring-danger/35 px-3 py-2 text-[13px] text-danger leading-relaxed">
+                {tr("source.removeActiveSourceWarning")}
+              </p>
+            )}
+          </>
+        ) : ""
       }
-      confirmLabel={actionId === `rm:${confirmRemoveSource?.id}` ? tr("account.removing") : tr("common.remove")}
+      confirmLabel={actionId === `rm:${confirmRemoveSource?.id}` ? tr("account.removing") : tr("common.remove2")}
       danger
       busy={Boolean(confirmRemoveSource && actionId === `rm:${confirmRemoveSource.id}`)}
-      error={confirmRemoveError || null}
+      error={removeError || null}
       onConfirm={async () => {
         if (!confirmRemoveSource) return;
         const ok = await remove(confirmRemoveSource.id);
-        if (ok) setConfirmRemoveSource(null);
+        if (ok) {
+          setConfirmRemoveSource(null);
+          setRemoveError("");
+        }
       }}
     />
   );
@@ -1204,8 +1220,39 @@ export default function SourceManager({ open, onClose, embedded = false }: {
   return (
     <>
       {isMobile
-        ? <Sheet open={open && !scanOpen} onClose={closePanel} label={panelTitle} avoidNativeKeyboard={!!organizationView}>{body}</Sheet>
+        ? <Sheet open={open && !scanOpen} onClose={closePanel} label={panelTitle} avoidNativeKeyboard>{body}</Sheet>
         : <Modal open={open && !scanOpen} onClose={closePanel} label={panelTitle} width={720}>{body}</Modal>}
+      {isMobile && (
+        <Sheet
+          open={open && !scanOpen && !!(openMenu && activeMenuSource && activeMenuEntry)}
+          onClose={() => closeMenu(true)}
+          label={activeMenuSource ? `${activeMenuSource.name} · ${tr("source.moreActions")}` : tr("source.moreActions")}
+        >
+          {activeMenuSource && activeMenuEntry && (
+            <div data-sheet-body="" className="src-action-sheet flex flex-col min-h-0 max-h-full">
+              <div className="src-action-sheet-head shrink-0 flex items-center justify-between gap-3 px-4 pt-2 pb-3 border-b border-s3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-bold text-on truncate">{activeMenuSource.name}</div>
+                  <div className="text-[12px] text-mut font-mono truncate">v{activeMenuSource.version}</div>
+                </div>
+                <Button onClick={() => closeMenu(true)} aria-label={tr("common.close")} className="ios-icon-button">
+                  <IClose size={18} />
+                </Button>
+              </div>
+              <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                aria-label={tr("source.moreActions")}
+                className="src-action-sheet-list flex-1 min-h-0 overflow-y-auto p-2.5"
+                onKeyDown={onMenuKeyDown}
+              >
+                {menuItems}
+              </div>
+            </div>
+          )}
+        </Sheet>
+      )}
       {removeConfirmDialog}
       {isMobile && <TvQrSyncModal open={scanOpen} initialView="scan" onClose={() => setScanOpen(false)} onSuccess={() => { void load(); }} onSubscription={(p) => { setError(""); setSubscription(p); }} />}
     </>

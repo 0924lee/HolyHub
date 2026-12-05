@@ -8,7 +8,8 @@ import {
   type SubscriptionSiteInput,
 } from "../../shared/api/api";
 import { BASE_MESSAGES, N_, tr, trDynamic, type MessageKey } from "../../shared/i18n";
-import { Button, Input } from "../../shared/ui/ios/controls";
+import { Button } from "../../shared/ui/ios/controls";
+import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { DialogHeader } from "../../shared/ui/ui";
 import SourceCheckbox from "./SourceCheckbox";
 
@@ -236,11 +237,12 @@ export default function SubscriptionPicker({
       />
 
       {preview.items.length > 6 && (
-        <Input
+        <LocalSearchInput
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={setQuery}
           placeholder={tr("source.filterBySiteNameOrDomain")}
-          className="w-full h-8 px-2.5 rounded-(--r-sm) bg-s3 text-[12px] text-on"
+          ariaLabel={tr("source.filterBySiteNameOrDomain")}
+          clearLabel={tr("common.clearSearch")}
         />
       )}
 
