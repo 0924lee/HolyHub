@@ -5,8 +5,30 @@ use super::manifest::{
     SourceLinksConfig, SourcePackage,
 };
 use super::verify::SignatureInfo;
+use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+pub const DEMO_OFFLINE_SOURCE_ID: &str = "com.hghubx.demo-offline";
+
+#[derive(Debug, Clone)]
+pub struct CatalogSourceRecord {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub code_sha256: String,
+    pub active: bool,
+    pub is_demo: bool,
+}
+
+pub(crate) fn code_sha256_hex(code: &str) -> String {
+    let d = digest(&SHA256, code.as_bytes());
+    let mut out = String::with_capacity(d.as_ref().len() * 2);
+    for b in d.as_ref() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -381,6 +403,47 @@ impl SourceStore {
             rec.version.clone()
         };
         self.load_or_get_package(id, &ver)
+    }
+
+    pub fn get_package_raw(&self, id: &str) -> Option<String> {
+        let pkg = self.get_package(id)?;
+        serde_json::to_string(pkg.as_ref()).ok()
+    }
+
+    pub fn catalog_records(&self) -> Vec<CatalogSourceRecord> {
+        let entries: Vec<(String, String, String, bool)> = {
+            let g = self.state.inner.read().unwrap_or_else(|e| e.into_inner());
+            let active_id = g.registry.active_source_id.as_deref();
+            g.registry
+                .records
+                .values()
+                .map(|rec| {
+                    (
+                        rec.id.clone(),
+                        rec.name.clone(),
+                        rec.version.clone(),
+                        active_id == Some(rec.id.as_str()),
+                    )
+                })
+                .collect()
+        };
+        let mut items: Vec<CatalogSourceRecord> = entries
+            .into_iter()
+            .filter_map(|(id, name, version, active)| {
+                let pkg = self.load_or_get_package(&id, &version)?;
+                let is_demo = id == DEMO_OFFLINE_SOURCE_ID;
+                Some(CatalogSourceRecord {
+                    id,
+                    name,
+                    version,
+                    code_sha256: pkg.code_sha256().to_string(),
+                    active,
+                    is_demo,
+                })
+            })
+            .collect();
+        items.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
+        items
     }
 
     pub fn install(
