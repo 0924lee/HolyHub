@@ -19,57 +19,25 @@
 
 [**前往 Releases 下载**](https://github.com/zxsos/HGhubX/releases) · [全平台安装包](#下载与安装) · [三步上手](#三步开始使用) · [使用须知](#使用须知与免责声明) · [插件与工程](#插件开发与工程入口) · [TG 反馈群](https://t.me/HGhubX)
 
-<br />
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-overview-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-overview-light.webp" />
-  <img src="docs/assets/hero-overview-dark.webp" alt="HGhubX 全平台界面概览，包含桌面端、手机端、iPhone Duo 折叠屏与 Android TV" width="100%" />
-</picture>
-
-<sub>覆盖 Windows、macOS、Linux、Android、Android TV、iOS 与 HarmonyOS；全端支持深浅双主题，TV 版保持深色大屏体验。</sub>
-
 </div>
 
-<br />
+https://github.com/user-attachments/assets/26d91b0a-4b35-4c0f-bff6-7222ebc0e89e
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/divider-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/divider-light.svg" />
-  <img src="docs/assets/divider-dark.svg" alt="" width="100%" />
-</picture>
+---
 
 ## 多端形态与观影体验
 
 ### 桌面端与播放体验
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/scene-desktop-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/scene-desktop-light.webp" />
-  <img src="docs/assets/scene-desktop-dark.webp" alt="HGhubX 桌面端播放界面，呈现影院模式、流体右侧面板与画质播控功能" width="100%" />
-</picture>
 
 - **画质、听感与追剧体验**：支持 HLS 与 MP4 直链播放，高清画质在不支持硬件解码的设备上自动平滑回退标准流（HEVC 自动回退）；提供三档「画面增强」（标准／强／极强）、边缘「微光效果」与「平衡音量」；支持全端统一 `0.5×–3×` 倍速、自定义跳过片头片尾（片尾 5 秒可取消倒计时连播）、下集预热、全入口自动续播与一键「继续观看」、播放锁定、画中画保活及闲置时自动淡化隐藏控件。
 - **宽屏桌面效率**：按 `T` 进入「影院模式」收起侧栏专注画面；右侧流体停靠面板一键切换「详情」「选集」「评论」，超过 50 集自动分段选集并支持倒序；按 `?` 随时查看完整快捷键清单，支持滚轮切集、列表页 `/` 页内检索与 `hghubx://` 深链唤起；宽屏主从分栏设置支持 `/` 或 `Ctrl/⌘+F` 即时搜索，并直接内嵌视频源管理。
 
 ### 移动端与 iPhone Duo 折叠屏
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/scene-mobile-duo-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/scene-mobile-duo-light.webp" />
-  <img src="docs/assets/scene-mobile-duo-dark.webp" alt="iOS 竖屏播放、iPhone Duo 展开内屏分栏与 Android／鸿蒙搜索界面预览" width="100%" />
-</picture>
-
 - **直觉触控与可定制画面**：长按画面即可倍速播放，左右滑调档、单手上滑锁速；支持左／中／右三区双击（快退 10 秒／播放暂停／快进 10 秒）、双指捏合缩放与底部加粗高亮进度轨；在「设置」→「播放控件」可独立开关 9 项画面按钮或一键启用「极简画面」，常驻「更多」面板收纳常用控制；支持可横向滑动切页的液态玻璃底栏、左缘右滑预览返回，在 Android／iOS／HarmonyOS 上接入原生触觉反馈、全屏沉浸隐藏系统栏与方向控制，另可选开启「OLED 防烧屏」。
 - **iPhone Duo 四形态自适应**：自动识别 5.36" 外屏、7.58" 展开内屏、书本半折与坐姿半折形态；内屏展开时「详情」「选集」「评论」停靠侧栏，书本半折自动对齐中折痕分栏，坐姿半折切为上屏观影、下屏深色播控台，开合切换全程不断流。
 
 ### Android TV 独立大屏版
-
-<p align="center">
-  <img src="docs/assets/scene-tv-dark.webp" alt="HGhubX TV 独立大屏版界面预览，呈现深色遥控器焦点导航、首页展示区与本机拼音首字母检索" width="100%" />
-  <br />
-  <sub>HGhubX TV（<code>com.hghubx.tv</code>）以 <code>tv-v*</code> 独立渠道发布，专为深色大屏与遥控器焦点导航设计。</sub>
-</p>
 
 - **遥控器优先与免打字检索**：针对方向键、确认键、返回键与频道键设计焦点导航与首页焦点展示区，长按或右键「首页」即可快捷切源；内置本机片库索引与**拼音首字母快搜**，遥控器点按字母即可搜索中文片名。
 - **客厅守护与广泛兼容**：提供 4 位启动解锁 PIN 锁、电视过扫画面边距校准、「OLED 防烧屏」（任意遥控键即刻唤醒）、「画面增强」、跳过片头片尾与应用内一键下载校验更新；底层兼容低至 Chromium 60 WebView 的老款电视与电视盒子。
@@ -81,13 +49,7 @@
 - **官方 v2 多语言体系**：内置简体中文、繁體中文、English 三语（离线秒切、不可卸载），支持在「设置」→「语言」或底部快捷语言浮岛按需下载并校验官方社区语言包（不开放第三方任意导入），译者可使用零 Rust 命令行工具贡献翻译（见 [`i18n/README.md`](i18n/README.md)）。
 - **严格安全模式与可验证交付**：默认开启「严格安全模式」（防内网穿透、DNS 固定、禁止 HTTPS 降级、逐跳重定向校验）；支持「跟随系统」「自定义（HTTP／HTTPS／SOCKS）」「直连」三模式代理与保存前草稿探测，以及一键复制脱敏网络诊断报告；支持桌面 Minisign 公钥验签与 Android／TV SHA-256 校验的应用内更新，正式发布均附带 `SHA256SUMS.txt` 与 SLSA 构建溯源证明。
 
-<br />
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/divider-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/divider-light.svg" />
-  <img src="docs/assets/divider-dark.svg" alt="" width="100%" />
-</picture>
+---
 
 ## 下载与安装
 
@@ -122,13 +84,7 @@
 
 订阅识别规则、网页详情限制与局域网推源细节见 [站点订阅兼容](docs/source-plugins/README.md#站点订阅兼容)。
 
-<br />
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/divider-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/divider-light.svg" />
-  <img src="docs/assets/divider-dark.svg" alt="" width="100%" />
-</picture>
+---
 
 ## 使用须知与免责声明
 
@@ -152,13 +108,7 @@
 
 </details>
 
-<br />
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/divider-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/divider-light.svg" />
-  <img src="docs/assets/divider-dark.svg" alt="" width="100%" />
-</picture>
+---
 
 ## 插件开发与工程入口
 
