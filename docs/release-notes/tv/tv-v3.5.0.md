@@ -17,7 +17,7 @@
 - 沿用与既有 `com.hghubx.tv` 相同的签名证书与单调递增 `versionCode`，支持从 `tv-v3.4.0`/`tv-v3.3.x` 直接覆盖升级，保留已导入视频源、本机片库、本机收藏、观看记录、语言包与启动 PIN。
 
 ## 致谢
-- 感谢代码贡献者 @zxsos、@TheerasakPing。
+- 感谢代码贡献者 @zxsos，以及泰语语言包翻译贡献者 `TheerasakPing`。
 
 ## 验证
 - [TV CI #47597115569](https://github.com/zxsos/HGhubX/actions/runs/47597115569)：TV 构建、`test-tv-remote` 与 `test-tv-fixes` 全部通过。
