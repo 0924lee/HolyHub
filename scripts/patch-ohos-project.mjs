@@ -11,8 +11,8 @@
  * - `WindowBridgePlugin`（`hghubx.window`）：
  *   1. `set-orientation`：横屏切 `AUTO_ROTATION_LANDSCAPE`，退出横屏先切 `PORTRAIT` 并以单调令牌
  *      在 450ms 后恢复 `AUTO_ROTATION_RESTRICTED`（尊重系统旋转锁）；
- *   2. `set-immersive`：切换主窗口状态栏／导航栏可见性，并尽力同步底部手势条 `navigationIndicator`；
- *      所有窗口操作均 `try/catch` 兜底，兼容 2in1／PC、悬浮窗与分屏模式。
+ *   2. `set-immersive`：切换主窗口状态栏/导航栏可见性，并尽力同步底部手势条 `navigationIndicator`；
+ *      所有窗口操作均 `try/catch` 兜底，兼容 2in1/PC、悬浮窗与分屏模式。
  * - `HapticBridgePlugin`（`hghubx.haptic`）：
  *   经 `@kit.SensorServiceKit` 触发系统触觉反馈，并在 `module.json5` 幂等补齐 `ohos.permission.VIBRATE`。
  */

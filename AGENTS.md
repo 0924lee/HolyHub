@@ -41,7 +41,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 
 ### 前端
 
-- `src/editionEntry.ts`、`src/legacyRuntime.ts`、`src/main.tsx`：加载旧版 WebView 垫片，按构建变体挂载标准版或 `src/tv/`（Android TV 版）；标准版由 `main.tsx` 挂载启动门并按需加载 `src/app/AcceptedApp.tsx`，在协议确认后装配 `AppProvider`、视频源引导门（`SourceGate`）、深链／更新监听与自动选线。
+- `src/editionEntry.ts`、`src/legacyRuntime.ts`、`src/main.tsx`：加载旧版 WebView 垫片，按构建变体挂载标准版或 `src/tv/`（Android TV 版）；标准版由 `main.tsx` 挂载启动门并按需加载 `src/app/AcceptedApp.tsx`，在协议确认后装配 `AppProvider`、视频源引导门（`SourceGate`）、深链/更新监听与自动选线。
 - `src/app/`：`AcceptedApp.tsx` 与 `App.tsx` 负责应用装配、页面栈、桌面/移动布局和全局交互；`DemoSourceBanner.tsx` 展示离线示例源提示条；`shell/` 放窗口控件，`startup/` 放启动门与视频源引导。
 - `src/features/`：按 `account/authors/category/discover/feed/playback/posts/search/settings` 归组页面、
   专属组件与 hooks。Feed 的详情/评论/选集面板、设置页的线路/代理/视频源控件都随功能放置。
@@ -51,7 +51,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 - `src/shared/model/store.tsx` 仍聚合导航、账号与播放偏好；这次目录迁移没有拆 Provider。
   `shared/ui` 可消费 `shared/model`，不是独立的无状态控件库。
 - 依赖以 `app → features/shared`、`features → shared` 为主；现有 `feed/posts → playback`、
-  列表页 → `search/InplaceSearch`、`settings → playback`（画面增强／微光／平衡音量控件）、`account → settings/TvQrSyncModal`、`posts → feed/Panels`、`search → authors/SearchAuthors` 是明确的功能复用。`shared` 不反向依赖 `app/features`。
+  列表页 → `search/InplaceSearch`、`settings → playback`（画面增强/微光/平衡音量控件）、`account → settings/TvQrSyncModal`、`posts → feed/Panels`、`search → authors/SearchAuthors` 是明确的功能复用。`shared` 不反向依赖 `app/features`。
 - 页面懒加载直接指向功能内的页面文件；不要新增汇总全部页面的 barrel。`src/index.css` 与
   `src/styles/` 保持固定位置，避免目录整理改变样式加载次序。
 
@@ -100,7 +100,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
     它验证什么、为什么现有测试覆盖不了，得到明确同意后才能加入。既有测试的断言适配
     （契约变化导致的 fixture/断言更新）不算新增，但不得借适配削弱覆盖。测试体系保持
     最精简：一个契约一个回归，不重复建同义用例。
-12. **测试途中 GitHub Actions 的 CI 与 CD 同步并行。** 仅限于 GitHub Actions 的测试／预览阶段：
+12. **测试途中 GitHub Actions 的 CI 与 CD 同步并行。** 仅限于 GitHub Actions 的测试/预览阶段：
     CI 只是验证项，测试 CD（如 `Sync Test Branch` → `Test Preview`）应与 CI 同步并行执行，
     不为了节约 Actions 资源把测试 CD 串行卡在 CI 通过之后；若 CD 先过而 CI 未过，再按 CI 结论
     驳回或修复，以缩短验证周期。
@@ -108,7 +108,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
     `make test-tv`、`cargo test` 等）直接推送分支并提 PR 由 GitHub Actions 运行，不在本地耗时
     重跑全量检查；仅在维护者明确要求或排查环境专属故障时本地执行，报告里只写实际已运行的结果与
     Actions 链接。
-14. **禁止无底层限制的单端功能割裂。** 用户可见功能、控件与设置项最多按桌面端／手机端
+14. **禁止无底层限制的单端功能割裂。** 用户可见功能、控件与设置项最多按桌面端/手机端
     （及独立 TV 版）区分，不得人为限制在单一系统（如仅 Android、仅 iOS 或仅某一桌面系统）可用；
     仅当存在已核实的系统、WebView 或硬件底层限制时才允许按能力排除特定平台，且必须在对应子系统页
     写明具体限制原因。
@@ -175,7 +175,7 @@ Closes #N            <- 仅关联 issue 时保留
 ```markdown
 # HGhubX vX.Y.Z
 
-一句话概括本版主题；覆盖范围（标准版桌面／移动／HarmonyOS，或独立 Android TV 版）。
+一句话概括本版主题；覆盖范围（标准版桌面/移动/HarmonyOS，或独立 Android TV 版）。
 
 ## 新增与优化
 1. **行为标题（#N）**：用户可见效果与入口路径。

@@ -109,7 +109,7 @@ html.theme-light[data-ios-duo-bar-edge="left"] .ios-mobile-nav:not([data-over-vi
   box-shadow: 0 4px 12px rgb(36 32 26 / .10), inset 0 1px 0 #fff;
 }
 
-/* 独立圆形搜索玻璃按钮（深色／视频上与浅色页分别对齐 .hg-glass 液态玻璃质感） */
+/* 独立圆形搜索玻璃按钮（深色/视频上与浅色页分别对齐 .hg-glass 液态玻璃质感） */
 .ios-duo-search-orb.ios-button {
   pointer-events: auto;
   width: 48px;
@@ -492,7 +492,7 @@ html[data-ios-duo-bar-edge="left"] .ios-overlay-sheet.playback-settings-overlay 
 html[data-ios-duo-bar-edge="right"] .ios-overlay-sheet.playback-settings-overlay {
   --duo-more-right: max(68px, var(--overlay-sar));
 }
-/* CSS 兜底旋转 90° 时，视觉侧边对应未旋转容器的上／下边。 */
+/* CSS 兜底旋转 90° 时，视觉侧边对应未旋转容器的上/下边。 */
 html[data-ios-duo-pose] .fs-landscape .ios-overlay-sheet.playback-settings-overlay {
   --duo-more-start: calc(var(--overlay-gap) + var(--overlay-sat));
   --duo-more-end: calc(var(--overlay-gap) + var(--sab));

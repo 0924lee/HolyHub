@@ -20,7 +20,7 @@
   宿主识别 `HTTP 401`/状态 `401` 和以 `HTTP 三位状态码` 开头的错误。不要使用以 `__` 开头的宿主内部错误标记。
 - 影片、帖子、作者和记录的 ID 用正的 JavaScript 安全整数。不同影片不能共用同一 ID，
   同一影片从首页、搜索、排行、历史及收藏进入时应有同一 ID；不要用临时列表下标、标题或随版本
-  变化的随机值。设备重启、插件升级或历史／收藏在未刷列表时打开，都应能用原数字 ID 解析。
+  变化的随机值。设备重启、插件升级或历史/收藏在未刷列表时打开，都应能用原数字 ID 解析。
   详情和播放必须按传入 ID 查找，找不到就明确报错，不要回退到列表第一条。若依赖编号映射，
   映射不能只在浏览列表时临时建立，也不能每条占一个无限增长的键。
 - 下面 `Page<T>` 表示 `{ items: T[], pagination: { page, pages, size, total } }`。
@@ -148,7 +148,7 @@ JSON 包校验要求 `capabilities.search`、`capabilities.detail.episodes` 为 
 `interactions` 可包含 `favorite_video_ids`、`like_video_ids`、`follow_user_ids`、
 `like_video_episodes`、`favorite_post_ids`、`like_post_ids`。
 缺字段表示没有取得状态，不是已查到空数组；如果没有读到收藏，不要返回 `favorite_video_ids: []`。
-若上游账号体系不包含云端收藏、观看历史、关注或个人主页，可在 `manifest.account.features` 中将对应项（`favorites`/`history`/`following`/`profile`，均默认 `true`）显式设为 `false`：客户端会自动隐藏不支持的入口，并在关闭云端收藏／历史时仅保留本机账号记录而不误报缺少远端数据。
+若上游账号体系不包含云端收藏、观看历史、关注或个人主页，可在 `manifest.account.features` 中将对应项（`favorites`/`history`/`following`/`profile`，均默认 `true`）显式设为 `false`：客户端会自动隐藏不支持的入口，并在关闭云端收藏/历史时仅保留本机账号记录而不误报缺少远端数据。
 互动是把状态设为 `on`，不是无条件翻转；失败抛错，避免客户端把失败当成状态已提交。
 
 ## 线路

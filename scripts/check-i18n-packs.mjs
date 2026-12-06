@@ -348,7 +348,7 @@ export function validatePackBuffer({
   if (valueErrors.length) errors.push(`存在 ${valueErrors.length} 条非字符串或空值词条（示例：${valueErrors.slice(0, 5).join(", ")}）`);
   if (badPlaceholders.length) errors.push(`占位符不匹配（${badPlaceholders.length} 条，示例：${badPlaceholders.slice(0, 5).join(", ")}）`);
   if (injectionHits.length) errors.push(`检测到非法控制字符、BiDi 或脚本注入片段（${injectionHits.length} 条，示例：${injectionHits.slice(0, 5).join(", ")}）`);
-  if (domainHits.length) errors.push(`译文引入了源键不存在的 URL／域名（${domainHits.length} 条，示例：${domainHits.slice(0, 5).join("; ")}）`);
+  if (domainHits.length) errors.push(`译文引入了源键不存在的 URL/域名（${domainHits.length} 条，示例：${domainHits.slice(0, 5).join("; ")}）`);
   if (brandHits.length) errors.push(`品牌或开源许可护栏未保留原文（${brandHits.length} 条，示例：${brandHits.slice(0, 5).join("; ")}）`);
   if (lengthHits.length) errors.push(`单条译文长度超出安全上限（${lengthHits.length} 条，示例：${lengthHits.slice(0, 5).join("; ")}）`);
 
