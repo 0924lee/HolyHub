@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MEMORY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_STACK_BYTES: usize = 512 * 1024;
 const DEFAULT_TIMEOUT_SECS: u64 = 12;
 const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024;
@@ -36,7 +36,7 @@ const MAX_COOKIE_VALUE_BYTES: usize = 4096;
 const MAX_COOKIE_HEADER_BYTES: usize = 8192;
 const MAX_EPHEMERAL_KEYS: usize = 16;
 const BYTECODE_CACHE_MAX_ITEMS: usize = 16;
-const BYTECODE_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const BYTECODE_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 const QUICKJS_MAX_CONCURRENT: usize = 10;
 
 static QUICKJS_SEM: Lazy<tokio::sync::Semaphore> =
@@ -458,7 +458,10 @@ async fn host_http_request_raw(
     }
     if let Some(b) = body {
         if b.len() > max_request_body_bytes {
-            return Err("SRC_RUNTIME: request body exceeds 256 KB limit".into());
+            return Err(format!(
+                "SRC_RUNTIME: request body exceeds {} KB limit",
+                max_request_body_bytes / 1024
+            ));
         }
     }
 
@@ -635,6 +638,32 @@ pub(crate) async fn host_http_request(
     max_response_bytes: usize,
     timeout_secs: u64,
 ) -> Result<Value, String> {
+    host_http_request_with_body_limit(
+        method,
+        raw_url,
+        headers,
+        body,
+        allowed_origins,
+        MAX_REQUEST_BODY_BYTES + 4096,
+        max_response_bytes,
+        timeout_secs,
+    )
+    .await
+}
+
+/// Host-internal HTTP fetch with an explicit request body limit (used by short-link upload
+/// without loosening plugin `host.fetch`'s `MAX_REQUEST_BODY_BYTES`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn host_http_request_with_body_limit(
+    method: &str,
+    raw_url: &str,
+    headers: &HashMap<String, String>,
+    body: Option<&str>,
+    allowed_origins: Option<&[String]>,
+    max_request_body_bytes: usize,
+    max_response_bytes: usize,
+    timeout_secs: u64,
+) -> Result<Value, String> {
     let resp = host_http_request_raw(
         method,
         raw_url,
@@ -644,7 +673,7 @@ pub(crate) async fn host_http_request(
         &[],
         BTreeMap::new(),
         true,
-        MAX_REQUEST_BODY_BYTES + 4096,
+        max_request_body_bytes,
         max_response_bytes,
         timeout_secs,
         false,
