@@ -19,6 +19,14 @@
 
 [**前往 Releases 下载**](https://github.com/zxsos/HGhubX/releases) · [全平台安装包](#下载与安装) · [三步上手](#三步开始使用) · [使用须知](#使用须知与免责声明) · [插件与工程](#插件开发与工程入口) · [TG 反馈群](https://t.me/HGhubX)
 
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-overview-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-overview-light.webp" />
+  <img src="docs/assets/hero-overview-dark.webp" alt="HGhubX 全平台界面预览：Android TV、桌面端、平板、iPhone Duo 折叠屏、iOS 与 Android/鸿蒙手机" width="100%" />
+</picture>
+
 </div>
 
 https://github.com/user-attachments/assets/26d91b0a-4b35-4c0f-bff6-7222ebc0e89e
