@@ -502,8 +502,8 @@ fn extract_maccms_channels(classes: &[Value]) -> Option<SourceCatalogConfig> {
         None
     } else {
         Some(SourceCatalogConfig {
-            shortcuts: vec![],
             channels,
+            ..Default::default()
         })
     }
 }
