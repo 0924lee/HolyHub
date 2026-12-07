@@ -27,7 +27,7 @@ make check
 - `pnpm test:smoke` 运行不需要 ffmpeg、真实 Tauri 宿主或上游网络的稳定浏览器用例。
 - `make check` 当前执行 `test-rust`、`test-web`、`i18n`、`docs`、`budget`、`release-check`、`purity`、`workflows`；**不包含** `test:smoke` 与 TV 验收。
 - `make test-tv` 检查 TV 独立版本字段（`src-tauri/tauri.tv.conf.json`）并执行 `VITE_APP_EDITION=tv pnpm build`；完整 TV 验收用 `node scripts/test-tv-remote.mjs`。
-- `make release-check` 同时检查标准版与 TV 版版本字段及 Android `versionCode`；发版由 CI（标准版 `v*` / TV 版 `tv-v*`）执行，不在本地发布。
+- `make release-check` 同时检查标准版与 TV 版版本字段及 Android `versionCode`；正式发版由推送 tag（标准版 `v*` / TV 版 `tv-v*`）触发 CI 构建签名与发布。
 - 完整播放回归用 `pnpm test:playback`；它需要 FFmpeg 和 Chromium，属于手动诊断而非 PR smoke。
 
 CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`make test-tv`、`cargo test` 与完整播放回归）
@@ -139,7 +139,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 3. 行为变更先确保能在旧代码上复现验证（新增常驻测试须先经维护者同意，见不变量 11；未获批时记录实测方式并注明「常驻回归待核实」），再做最小修复；同时更新 owning subsystem 页。
 4. 回归补一行 `docs/lessons.md`，并指向实际测试或代码路径；不要编造 issue/PR 编号。
 5. 全量验证默认交由 PR 的 GitHub Actions CI 承担（不变量 13）；本地若执行了定向核验，记录字面输出和退出状态，不把“看过代码”或“已提 PR 待跑”写成“测试通过”。
-6. 一个 PR 只解决一个目标。发版、签名和 Release 由维护者/CI 执行，agent 不自行 tag 或发布。
+6. 一个 PR 只解决一个目标。维护者明确要求发布时，agent 可直接完成版本准备、提交并推送对应 tag（标准版 `v*` / TV 版 `tv-v*`）触发 CI 签名构建与发布；未获明确指令时不得自行打标或发布。
 7. 合并到 `main` 必须每次先获维护者明确授权（未授权只提 PR、跑 CI、汇报，停在待合并状态）；合并到非 `main` 分支前同样先确认目标分支。
 
 ## 提交格式
@@ -214,7 +214,6 @@ Closes #N            <- 仅关联 issue 时保留
 
 - 条目按行为编号加粗；issue 编号可引（issue 不随提交删除），不引 commit sha 作为说明来源。
 - 无内容的段整段省略，不留空标题；不写未运行过的验证。
-- 发布由维护者/CI 执行；agent 只起草正文，不 tag、不 publish。
 - 模板文件为 `docs/release-notes/TEMPLATE.md`（标准版）与 `docs/release-notes/tv/TEMPLATE.md`（TV 版）；正式正文分别写 `docs/release-notes/<tag>.md` 与 `docs/release-notes/tv/<tag>.md`，各自 release job 读它作正文。
 
 ## 其他文字（docs / lessons / UI 文案 / issue）

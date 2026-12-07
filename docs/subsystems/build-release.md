@@ -3,7 +3,7 @@
 ## 责任与边界
 
 构建子系统负责前端打包、Tauri 桌面/移动构建、CI 门禁、版本字段同步、平台产物命名和 release
-workflow。它不负责产品功能；发布是维护者/CI 的动作，agent 不在本地 tag、签名或上传 Release。
+workflow。它不负责产品功能；签名与产物上传由受保护的 GitHub Actions release workflow 执行，维护者明确要求发布时可由 agent 直接推送对应 tag 触发。
 
 平台签名密钥、审批白名单与发布通知凭据只在 GitHub Actions secrets 中存在（Android keystore `ANDROID_KEY_*`、桌面更新私钥 `TAURI_SIGNING_PRIVATE_KEY`、官方语言包签名私钥 `I18N_PACKS_SIGNING_PRIVATE_KEY`、受信任外部 CI 白名单 `CI_TRUSTED_ACTORS` 与可选审批令牌 `CI_APPROVER_TOKEN`、Telegram 通知 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`），不应进入仓库或本机脚本输出；iOS 未签名包与 macOS ad-hoc 签名无需私钥。
 
@@ -202,8 +202,7 @@ workflow。它不负责产品功能；发布是维护者/CI 的动作，agent �
 - iOS 是 unsigned ipa，不能宣称可直接安装/上架；真机安装需要用户自己的签名流程。
 - CI 失败不能靠删测试/放宽断言修绿；平台专属测试应 `cfg` 或拆 job，联网测试保持 `#[ignore]`
   并显式运行。
-- agent 不执行 `git tag`、不创建 GitHub Release、不上传 secrets/产物；发布由维护者或受保护的
-  workflow 完成。
+- 签名与正式产物上传始终由受保护的 GitHub Actions release workflow 完成，不在本地上传 secrets/产物；维护者明确要求发布时，agent 可直接创建并推送 `v*` / `tv-v*` tag 触发正式发布（未获要求不得擅自打标）。
 
 ## 验证命令
 
