@@ -47,8 +47,9 @@ fn segment_scope() -> SegmentScope {
 
 fn segment_cache_key(scope: SegmentScope, url: &str) -> String {
     let unwrap_tag = crate::media_unwrap::scope_tag(scope.hls_unwrap);
+    let dec_id = crate::media_referer::scoped_decrypt_plan_id(url);
     format!(
-        "{}:{}:{}:{unwrap_tag}:{url}",
+        "{}:{}:{}:{unwrap_tag}:{dec_id}:{url}",
         u8::from(scope.request.strict),
         scope.request.generation,
         scope.cache_generation
@@ -187,11 +188,13 @@ async fn download_segment(url: &str, scope: SegmentScope) -> SegmentResult {
     if let Some((ctype, hit)) = cached_segment(scope, url) {
         return Ok((Some(ctype), hit));
     }
+    let dec = crate::media_referer::lookup_stream_decrypt_with_role(url);
     let (ctype, raw_bytes) = fetch_bytes(url).await?;
-    let (bytes, mime) = crate::media_unwrap::decode_segment_response(url, ctype, raw_bytes, scope.hls_unwrap).await?;
-    let len = bytes.len();
-    let arc = Arc::new(bytes);
-    store_segment_for_scope(scope, segment_scope(), url, mime.clone(), arc.clone(), len);
+    let (bytes, mime) = crate::media_decrypt::decode_and_decrypt_segment_async(url, ctype, raw_bytes, scope.hls_unwrap, dec.as_ref()).await?;
+    let (len, arc) = (bytes.len(), Arc::new(bytes));
+    if dec.as_ref().map_or(0, |(p, _)| p.id) == crate::media_referer::scoped_decrypt_plan_id(url) {
+        store_segment_for_scope(scope, segment_scope(), url, mime.clone(), arc.clone(), len);
+    }
     Ok((Some(mime), arc))
 }
 
