@@ -1,6 +1,6 @@
 # 源包与宿主接口 v1
 
-这是 [视频源插件开发指南](README.md) 的包和宿主参考。业务方法见[插件方法参考](methods.md)。实际边界由
+这是 [视频源插件开发指南](README.md) 的包和宿主参考。开发步骤与自检见[开发流程与自检清单](checklist.md)，业务方法见[插件方法参考](methods.md)。实际边界由
 [包校验](../../src-tauri/src/source/manifest.rs)、[签名](../../src-tauri/src/source/verify.rs)及
 [QuickJS 宿主](../../src-tauri/src/source/runtime.rs)决定。
 
@@ -57,6 +57,9 @@ key；未声明时省略 `sort`，作者目录保持默认顺序。源声明顶�
 
 每次调用都会加载源脚本和建立独立 QuickJS 上下文，`host` 既是全局对象，也作为方法第二个参数传入。
 方法可直接返回可序列化的 JSON 值，也可返回 `Promise`（如 `async` 方法）：宿主会在同一次调用的超时与内存限额内驱动 QuickJS 微任务队列等待其完成，并沿用相同的错误映射规则；永不落定的 `Promise` 会在微任务队列排空后直接报错。全局变量不是跨调用存储。
+
+> [!WARNING]
+> **QuickJS 沙箱不是 Node.js 或浏览器**：`fetch`、`URL`、`URLSearchParams`、`atob`/`btoa`、`Buffer`、`TextEncoder`/`TextDecoder`、`console`、`setTimeout`/`setInterval`、`AbortController`、`DOMParser`、`window`/`document`、`require`/`import`/`export` 与 `host.storage.remove` **均不存在**，调用会在客户端直接抛出 `ReferenceError`/`TypeError`。删除存储键请用 `host.storage.set(key, null)`；完整替代写法见 [QuickJS 沙箱禁用 API 与替代速查表](checklist.md#二quickjs-沙箱禁用-api-与替代速查表)。
 
 | 接口 | 入参、返回及边界 |
 | --- | --- |

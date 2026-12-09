@@ -1,6 +1,6 @@
 # 视频源插件方法参考
 
-[插件开发入口](README.md) · [宿主 API 与限额](host.md) · [插件类型声明](../../sdk/source-plugin/v1/index.d.ts)
+[插件开发入口](README.md) · [开发流程与自检清单](checklist.md) · [宿主 API 与限额](host.md) · [插件类型声明](../../sdk/source-plugin/v1/index.d.ts)
 
 本页描述 `apiVersion: "1"` 已有的插件方法。它们是 `source.js` 的 JavaScript 导出方法，不是
 客户端的 `api_*` IPC 命令名，也不是插件上游服务的 HTTP 接口。方法的输入以 Rust 委托为准，
@@ -77,6 +77,66 @@ JSON 包校验要求 `capabilities.search`、`capabilities.detail.episodes` 为 
   声明 `capabilities.playback.mp4` 提供 MP4 等直链时，上游建议支持标准 HTTP `Range` 请求以便拖动与分段加载；
   `capabilities.playback.subtitles` 为保留字段，当前客户端暂未消费外挂字幕。
   不要把本机代理地址、凭据或内部请求写入日志。
+
+#### 核心对象最小返回示例
+
+下面是客户端最常读取的 3 个核心返回结构示例（均须直接返回，不要再包一层站点原始 `{ code, data }` 信封）：
+
+```json
+// VideoCard（用于 home / category / search / related / userVideos / topic.videos 的 items 元素）
+{
+  "id": 10001,
+  "title": "影片标题",
+  "cover": "https://img.example.com/cover.jpg",
+  "description": "一句话简介",
+  "tags": ["剧情", "2026"],
+  "score": 8.6,
+  "episode_count": 12,
+  "total_episodes": 24,
+  "hot": 12800,
+  "like_count": 0,
+  "collect_count": 0,
+  "comment_count": 0,
+  "is_finished": false,
+  "is_original": 0
+}
+```
+
+```json
+// Detail（detail({ id }) 返回值；episodes[].ep_num 必须是 1 起始的正整数集号）
+{
+  "id": 10001,
+  "title": "影片标题",
+  "description": "完整简介",
+  "cover": "https://img.example.com/cover.jpg",
+  "tags": ["剧情", "2026"],
+  "score": 8.6,
+  "episode_count": 2,
+  "total_episodes": 2,
+  "episodes": [
+    { "ep_num": 1, "title": "第 1 集", "duration": 2700, "status": 1 },
+    { "ep_num": 2, "title": "第 2 集", "duration": 2680, "status": 1 }
+  ],
+  "counts": { "collect": 0, "comment": 0, "hot": 12800, "like": 0 },
+  "author": { "id": 1, "name": "导演或来源名", "avatar": "" },
+  "duration": 2700,
+  "is_finished": true,
+  "is_original": 0
+}
+```
+
+```json
+// PlayInfo（playback({ id, ep }) 返回值；video_url 必须是上游 https:// 地址）
+{
+  "id": 10001,
+  "ep": 1,
+  "title": "影片标题 第 1 集",
+  "duration": 2700,
+  "video_url": "https://cdn.example.com/10001/1/index.m3u8",
+  "streams": { "main": "https://cdn.example.com/10001/1/index.m3u8" },
+  "headers": { "Referer": "https://api.example.com/" }
+}
+```
 
 ## 分类、标签、榜单与作者
 
