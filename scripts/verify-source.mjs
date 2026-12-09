@@ -774,13 +774,19 @@ function buildCryptoHost() {
     sha256Hex: (s) => hashOf("sha256", String(s ?? "")).toString("hex"),
     sha384Hex: (s) => hashOf("sha384", String(s ?? "")).toString("hex"),
     sha512Hex: (s) => hashOf("sha512", String(s ?? "")).toString("hex"),
-    hash: (alg, req) => { const b = hashOf(alg, req); return { hex: b.toString("hex"), b64: b.toString("base64"), b64url: b.toString("base64url") }; },
+    hash: (algOrReq, req) => {
+      const b = algOrReq && typeof algOrReq === "object" ? hashOf(algOrReq.alg, algOrReq) : hashOf(algOrReq, req);
+      return { hex: b.toString("hex"), b64: b.toString("base64"), b64url: b.toString("base64url") };
+    },
     hashHex: (alg, req) => hashOf(alg, req).toString("hex"),
     hmacMd5: (req) => hmacOf("md5", req).toString("hex"),
     hmacSha1: (req) => hmacOf("sha1", req).toString("hex"),
     hmacSha256: (req) => hmacOf("sha256", req).toString("hex"),
     hmacSha512: (req) => hmacOf("sha512", req).toString("hex"),
-    hmac: (alg, req) => { const b = hmacOf(alg, req); return { hex: b.toString("hex"), b64: b.toString("base64"), b64url: b.toString("base64url") }; },
+    hmac: (algOrReq, req) => {
+      const b = algOrReq && typeof algOrReq === "object" ? hmacOf(algOrReq.alg, algOrReq) : hmacOf(algOrReq, req);
+      return { hex: b.toString("hex"), b64: b.toString("base64"), b64url: b.toString("base64url") };
+    },
     aesCbcEncrypt: (req) => aesEnc("cbc", req),
     aesCbcDecrypt: (req) => aesDec("cbc", req),
     aesEcbEncrypt: (req) => aesEnc("ecb", req),
@@ -812,16 +818,16 @@ function buildCryptoHost() {
     zlibInflate: (req) => { const b = zlib.inflateSync(decodeCryptoInput(req)); return { utf8: b.toString("utf8"), b64: b.toString("base64") }; },
     deflateRaw: (req) => ({ b64: zlib.deflateRawSync(decodeCryptoInput(req)).toString("base64") }),
     inflateRaw: (req) => { const b = zlib.inflateRawSync(decodeCryptoInput(req)); return { utf8: b.toString("utf8"), b64: b.toString("base64") }; },
-    base64Encode: (s) => Buffer.from(String(s ?? ""), "utf8").toString("base64"),
+    base64Encode: (s) => { const b = Buffer.from(String(s ?? ""), "utf8"); return { b64: b.toString("base64"), b64url: b.toString("base64url") }; },
     base64Decode: (s) => Buffer.from(String(s ?? ""), "base64").toString("utf8"),
-    base64EncodeBytes: (b) => Buffer.from(b).toString("base64"),
+    base64EncodeBytes: (b) => { const buf = Buffer.from(b); return { b64: buf.toString("base64"), b64url: buf.toString("base64url") }; },
     base64DecodeBytes: (s) => new Uint8Array(Buffer.from(String(s ?? ""), "base64")),
     utf8ToBytes: (s) => new Uint8Array(Buffer.from(String(s ?? ""), "utf8")),
     bytesToUtf8: (b) => Buffer.from(b).toString("utf8"),
     hexEncodeBytes: (b) => Buffer.from(b).toString("hex"),
     hexDecodeBytes: (s) => new Uint8Array(Buffer.from(String(s ?? ""), "hex")),
     base64ToHex: (s) => Buffer.from(String(s ?? ""), "base64").toString("hex"),
-    hexToBase64: (s) => Buffer.from(String(s ?? ""), "hex").toString("base64"),
+    hexToBase64: (s) => { const b = Buffer.from(String(s ?? ""), "hex"); return { b64: b.toString("base64"), b64url: b.toString("base64url") }; },
     utf8ToHex: (s) => Buffer.from(String(s ?? ""), "utf8").toString("hex"),
     hexToUtf8: (s) => Buffer.from(String(s ?? ""), "hex").toString("utf8"),
   });
@@ -891,6 +897,41 @@ function syncFetchWorker(req, allowedOrigins) {
   return JSON.parse(res.stdout);
 }
 
+function detectWafChallengeResponse(status, headersObj, text) {
+  const getH = (k) => {
+    if (!headersObj) return "";
+    if (typeof headersObj.get === "function") return String(headersObj.get(k) || "");
+    for (const [hk, hv] of Object.entries(headersObj)) {
+      if (hk.toLowerCase() === k) return String(hv || "");
+    }
+    return "";
+  };
+  if (/challenge/i.test(getH("cf-mitigated"))) return true;
+  const ct = getH("content-type");
+  const trimmed = String(text || "").trimStart();
+  if (/json/i.test(ct) || trimmed.startsWith("{") || trimmed.startsWith("[")) return false;
+  const head = String(text || "").slice(0, 32768);
+  const headLower = head.toLowerCase();
+  const titleMatch = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const titleLower = titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim().toLowerCase() : "";
+  if (/(?:just a moment|attention required|checking your browser|verifying you are human|verify you are human|one more step|please wait|un instant|einen moment|ddos-guard|请稍候|請稍候|安全检查|安全檢查|安全验证|安全驗證|人机验证|人機驗證|访问验证|訪問驗證|行为验证|行為驗證|机器人验证|機器人驗證|captcha)/i.test(titleLower)) {
+    return true;
+  }
+  if (/__cf_chl_opt|cf-browser-verification|cf_chl_prog|id=["'](?:challenge-running|challenge-stage|cf-challenge-running|challenge-form)["']|cdn-cgi\/challenge-platform\/(?:orchestrate\/|[^"']*\/orchestrate\/chl_)/i.test(headLower)) {
+    return true;
+  }
+  if (status === 403 || status === 429 || status === 503) {
+    if (headLower.includes("cdn-cgi/challenge-platform") && !headLower.includes("/scripts/jsd")) return true;
+    if (/challenges\.cloudflare\.com\/turnstile|cf-turnstile|h-captcha|g-recaptcha|verify you are human|enable javascript and cookies to continue|人机验证|人機驗證|安全验证|安全驗證|安全检查|安全檢查|完成验证|点击验证|滑动验证|geetest|safeline|edgeone|aliyun_waf/i.test(headLower)) {
+      return true;
+    }
+    if (/cloudflare/i.test(getH("server")) && head.length < 65536 && /<html|<!doctype/i.test(headLower)) {
+      if (getH("cf-ray") || /cloudflare|ray id|challenge|enable javascript/i.test(headLower)) return true;
+    }
+  }
+  return false;
+}
+
 function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
   const manifest = pkg.manifest;
   const allowedOrigins = [...(manifest.network?.origins || []), ...(manifest.network?.publishOrigins || [])];
@@ -940,8 +981,7 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
       if (buf.length > MAX_RESPONSE_BYTES) throw new Error("RESPONSE_TOO_LARGE (> 2 MiB)");
       const { cookies, cookieHeader } = parseSetCookies(res);
       const text = req.responseType === "base64" ? "" : buf.toString("utf8");
-      const cfChallenge = Boolean(res.headers.get("cf-mitigated"))
-        || ((res.status === 403 || res.status === 503) && /cf-browser-verification|Just a moment|challenge-platform|turnstile/i.test(text));
+      const cfChallenge = detectWafChallengeResponse(res.status, res.headers, text);
       runtimeState.lastFetch = {
         url: res.url || url,
         status: res.status,
@@ -979,7 +1019,14 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
     auth: Object.freeze({ token: null }),
     fetch(req) {
       stats.syncFetchCalls += 1;
-      return syncFetchWorker(req, allowedOrigins);
+      const r = syncFetchWorker(req, allowedOrigins);
+      runtimeState.lastFetch = {
+        url: r.url || String(req?.url || ""),
+        status: r.status,
+        cfChallenge: detectWafChallengeResponse(r.status, r.headers, r.text),
+        preview: String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 100),
+      };
+      return r;
     },
     fetchAsync: doFetchAsync,
     browserFetch() {

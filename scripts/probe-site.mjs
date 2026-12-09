@@ -92,8 +92,10 @@ async function fetchRaw(url, headers = {}, timeoutMs = 8000) {
     });
     const ct = res.headers.get("content-type") || "";
     const cfMitigated = res.headers.get("cf-mitigated") || "";
+    const server = res.headers.get("server") || "";
+    const cfRay = res.headers.get("cf-ray") || "";
     const buf = Buffer.from(await res.arrayBuffer());
-    return { ok: res.ok, status: res.status, finalUrl: res.url, contentType: ct, cfMitigated, buf };
+    return { ok: res.ok, status: res.status, finalUrl: res.url, contentType: ct, cfMitigated, server, cfRay, buf };
   } catch (err) {
     return {
       ok: false,
@@ -101,6 +103,8 @@ async function fetchRaw(url, headers = {}, timeoutMs = 8000) {
       finalUrl: url,
       contentType: "",
       cfMitigated: "",
+      server: "",
+      cfRay: "",
       buf: Buffer.alloc(0),
       error: err?.message || String(err),
     };
@@ -987,6 +991,32 @@ function renderReport(r) {
   return lines.join("\n");
 }
 
+function detectWafChallenge({ status = 0, contentType = "", cfMitigated = "", server = "", cfRay = "", title = "", html = "" }) {
+  if (/challenge/i.test(String(cfMitigated || ""))) return true;
+  const trimmed = String(html || "").trimStart();
+  const isJson = /json/i.test(String(contentType || "")) || trimmed.startsWith("{") || trimmed.startsWith("[");
+  if (isJson) return false;
+  const head = String(html || "").slice(0, 32768);
+  const headLower = head.toLowerCase();
+  const titleLower = String(title || "").trim().toLowerCase();
+  if (/(?:just a moment|attention required|checking your browser|verifying you are human|verify you are human|one more step|please wait|un instant|einen moment|ddos-guard|请稍候|請稍候|安全检查|安全檢查|安全验证|安全驗證|人机验证|人機驗證|访问验证|訪問驗證|行为验证|行為驗證|机器人验证|機器人驗證|captcha)/i.test(titleLower)) {
+    return true;
+  }
+  if (/__cf_chl_opt|cf-browser-verification|cf_chl_prog|id=["'](?:challenge-running|challenge-stage|cf-challenge-running|challenge-form)["']|cdn-cgi\/challenge-platform\/(?:orchestrate\/|[^"']*\/orchestrate\/chl_)/i.test(headLower)) {
+    return true;
+  }
+  const isChallengeStatus = status === 403 || status === 429 || status === 503;
+  if (!isChallengeStatus) return false;
+  if (headLower.includes("cdn-cgi/challenge-platform") && !headLower.includes("/scripts/jsd")) return true;
+  if (/challenges\.cloudflare\.com\/turnstile|cf-turnstile|h-captcha|g-recaptcha|verify you are human|enable javascript and cookies to continue|人机验证|人機驗證|安全验证|安全驗證|安全检查|安全檢查|完成验证|点击验证|滑动验证|geetest|safeline|edgeone|aliyun_waf/i.test(headLower)) {
+    return true;
+  }
+  if (/cloudflare/i.test(String(server || "")) && head.length < 65536 && /<html|<!doctype/i.test(headLower)) {
+    if (cfRay || /cloudflare|ray id|challenge|enable javascript/i.test(headLower)) return true;
+  }
+  return false;
+}
+
 async function main() {
   const start = Date.now();
   const mediaOrigins = new Set();
@@ -1008,12 +1038,17 @@ async function main() {
     process.exit(1);
   }
 
-  const cfChallenge = !offlineHtmlMode && (
-    Boolean(home.cfMitigated)
-    || /cf-browser-verification|Just a moment|challenge-platform|turnstile/i.test(home.text)
-  );
   const titleMatch = home.text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, " ").trim() : "(none)";
+  const cfChallenge = !offlineHtmlMode && detectWafChallenge({
+    status: home.status,
+    contentType: home.contentType,
+    cfMitigated: home.cfMitigated,
+    server: home.server,
+    cfRay: home.cfRay,
+    title,
+    html: home.text,
+  });
 
   if (cfChallenge) {
     const report = {
