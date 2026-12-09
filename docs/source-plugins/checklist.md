@@ -3,19 +3,18 @@
 [插件开发入口](README.md) · [插件方法参考](methods.md) · [包格式与宿主接口](host.md) · [v1 类型声明](../../sdk/source-plugin/v1/index.d.ts)
 
 ```text
-  [步骤 1 探站] ────► [步骤 2 编码] ────► [步骤 3 验收打包] ────► 交付单文件 JSON
-    ≤ 15s (1 轮)        ≤ 35s (1 轮)        ≤ 25s (1 轮)           总限时 ≤ 120s
-                                                  │
-                                           仅报错时定向修复
-                                            ≤ 25s (≤ 2 轮)
+  [步骤 1 探站] ────► [步骤 2 编码] ────► [步骤 3 验收打包] ────► 尽快交付单文件 JSON
+     1 轮探站            1 轮落盘             1 轮验活打包
+                                                   │
+                                            仅报错时定向修复（≤ 2 轮）
 ```
 
-| 阶段 | 目标耗时 | 轮次上限 | 必须产出的结果 |
+| 阶段 | 推荐节奏 | 轮次建议 | 必须产出的结果 |
 | :--- | :--- | :--- | :--- |
-| 步骤 1 · 自动探站 | ≤ 15s | 1 轮 | 运行 `probe-site.mjs` 拿齐接口、加密与域名建议 |
-| 步骤 2 · 双文件编码 | ≤ 35s | 1 轮 | 第 3 轮前同时落盘 `manifest.json` 与 `source.js` |
-| 步骤 3 · 验收与打包 | ≤ 25s | 1 轮 | 运行 `verify-source.mjs --pack` 全绿生成 `.json` |
-| 报错修复（如失败） | ≤ 25s | ≤ 2 轮 | 只按终端「原因 / 修法」改报错行并重跑，禁推倒重写 |
+| 步骤 1 · 自动探站 | 一次出全报 | 1 轮 | 运行 `probe-site.mjs` 拿齐判型、接口、加密与域名建议 |
+| 步骤 2 · 双文件编码 | 一次落盘 | 1 轮 | 尽早同时落盘 `manifest.json` 与 `source.js` |
+| 步骤 3 · 验收与打包 | 一键闭环 | 1 轮 | 运行 `verify-source.mjs --pack` 全绿生成 `.json` |
+| 报错修复（如失败） | 定向微调 | ≤ 2 轮 | 只按终端「原因 / 修法」改报错行并重跑，禁推倒重写 |
 
 > [!CAUTION]
 > **五条防跑偏铁律（收到制源请求时严格遵守）**
@@ -29,7 +28,7 @@
 
 ## 快速执行卡（3 步极速闭环）
 
-### 步骤 1：准备 SDK 并自动探站（1 条命令，约 3–6 秒）
+### 步骤 1：准备 SDK 并自动探站（1 条命令）
 
 ```sh
 (test -f /tmp/hghubx-sdk/scripts/probe-site.mjs || git clone --depth 1 https://github.com/zxsos/HGhubX.git /tmp/hghubx-sdk) && node /tmp/hghubx-sdk/scripts/probe-site.mjs "<目标网址>"
@@ -183,9 +182,10 @@ node /tmp/hghubx-sdk/scripts/verify-source.mjs ./mysource --search "<探站第5�
 > [!IMPORTANT]
 > **停止阅读路标（按探站判型分流）**
 > - **`REST_JSON`** → **立刻停读并执行步骤 1**，按本卡骨架直接编码。
-> - **`MacCMS_JSON`** → **仅续读下方「[配方 1：MacCMS v10](#配方-1maccms-v10-json-接口与选集解析)」**。
-> - **`SSR_HTML`** → **仅续读下方「[配方 2：SSR HTML](#配方-2ssr-html-网页解析hosthtmlquery)」**，勿猜 JSON 接口。
-> - 仅当需扩展能力、字符串 ID 映射、账号或验收报错时，按下方目录跳读。
+> - **`MacCMS_JSON`** → **仅续读「[配方 1：MacCMS v10](#配方-1maccms-v10-json-接口与选集解析)」**。
+> - **`SSR_HTML`** → **仅续读「[配方 2：SSR HTML](#配方-2ssr-html-网页解析hosthtmlquery)」**，勿猜 JSON 接口。
+> - **`WAF_BLOCKED`** → **立刻停手，禁猜接口或绕过**；仅续读「[配方 7：CF/人机验证](#配方-7cloudflare--人机验证站点networkmode-browser)」。
+> - 仅当扩展能力、字符串 ID、账号或报错时跳读下方目录。
 
 ---
 
@@ -262,6 +262,7 @@ HGhubX 插件运行在纯净 QuickJS ECMAScript 沙箱中（非 Node.js、非浏
 | 冷沙箱 `detail()` 失败或未知 ID 未抛错 | 依赖内存缓存建立映射，或未检查上游错误信封/空列表 | 改用稳定数字 ID / 持久化分桶映射；空列表或 `status === 0` 时 `throw makeUserError(...)` |
 | `home` 第 2 页与第 1 页重复或翻页死循环 | 分页参数名写错（`page`/`pg`/`p`），或越界页未拦截 | 对照 `probe-site.mjs` 实测分页参数，并在 `page > pages` 时返回 `items: []` |
 | 乱码词搜索返回大量结果 | 上游无命中时兜底返回热榜/最新列表 | 在 `search()` 中对结果做关键词相关性过滤，无匹配返回 `items: []` |
+| 命中 Cloudflare/WAF 人机验证（HTTP 403/503） | 站点开启了人机验证，命令行不含交互 WebView | 禁绕过或编造接口；按[配方 7](#配方-7cloudflare--人机验证站点networkmode-browser)请用户保存过检 HTML 离线分析并配置 `network.mode: "browser"` |
 
 ---
 
@@ -502,6 +503,28 @@ login: function (input) {
   });
 }
 ```
+
+### 配方 7：Cloudflare / 人机验证站点（`network.mode: "browser"`）
+
+当 `probe-site.mjs` 报告 **`判型：WAF_BLOCKED`**（如 `Just a moment...` 或 `cf-mitigated: challenge`）时，说明目标站点启用了人机验证：
+
+1. **立刻停手，严禁猜测或绕过**：不得编造不存在的 `/api/...` 接口或占位源码，也不得尝试调用绕过脚本或无头浏览器绕过人机验证。
+2. **由用户提供真实过检样本（离线分析）**：告知用户该站点受人机验证拦截，请用户在自己的浏览器中正常打开站点并完成人机验证后，保存**首页/列表页 HTML** 与 **1 个详情页 HTML** 发给 AI，再用离线模式分析真实结构：
+   ```sh
+   node /tmp/hghubx-sdk/scripts/probe-site.mjs "<目标网址>" --home-html ./home.html --detail-html ./detail.html
+   ```
+3. **声明 `network.mode: "browser"`（HGhubX 原生隔离 WebView 过检）**：插件脚本仍正常调用 `host.fetchAsync(...)`，并在 `manifest.json` 声明浏览器模式；用户导入 HGhubX 后，客户端会在命中验证页时自动弹出隔离 WebView 由用户完成验证并复用同源会话（详情见 [host.md](host.md#宿主接口)）：
+   ```json
+   {
+     "network": {
+       "mode": "browser",
+       "origins": ["https://example.com"],
+       "mediaOrigins": ["https://*.cdn.example.com"],
+       "publishOrigins": []
+     }
+   }
+   ```
+4. **交付前核验边界**：离线 Node 环境不含交互 WebView，`verify-source.mjs` 执行到联网步骤遇到人机验证会中止并给出明确提示；请先确保 **Stage 0 静态契约与 QuickJS 净度**及 `node /tmp/hghubx-sdk/scripts/pack-source.mjs ./mysource --check` 全部通过，再执行 `pack-source.mjs ./mysource --out-dir ./out` 打包，并在回复中明确告知用户「已通过静态与语法预检，需导入 HGhubX 客户端完成人机验证与播放实测」。
 
 ---
 

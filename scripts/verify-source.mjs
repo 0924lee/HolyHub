@@ -940,9 +940,12 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
       if (buf.length > MAX_RESPONSE_BYTES) throw new Error("RESPONSE_TOO_LARGE (> 2 MiB)");
       const { cookies, cookieHeader } = parseSetCookies(res);
       const text = req.responseType === "base64" ? "" : buf.toString("utf8");
+      const cfChallenge = Boolean(res.headers.get("cf-mitigated"))
+        || ((res.status === 403 || res.status === 503) && /cf-browser-verification|Just a moment|challenge-platform|turnstile/i.test(text));
       runtimeState.lastFetch = {
         url: res.url || url,
         status: res.status,
+        cfChallenge,
         preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
       };
       return {
@@ -1044,6 +1047,13 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
         const lineMatch = String(err?.stack || "").match(new RegExp(`${entryLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+)`));
         const lineNum = lineMatch ? Number(lineMatch[1]) : 0;
         const srcPreview = lineNum > 0 && sourceLines[lineNum - 1] ? `（L${lineNum}: ${sourceLines[lineNum - 1].trim().slice(0, 90)}）` : "";
+        if (runtimeState.lastFetch?.cfChallenge) {
+          const lf = runtimeState.lastFetch;
+          throw new VerifyError(
+            `${name}() 命中 Cloudflare/WAF 人机验证（HTTP ${lf.status} ${lf.url}），离线 Node 脚本不含交互 WebView，无法代替人工通过验证`,
+            "请勿尝试代码绕过；在 manifest.network 中声明 \"mode\": \"browser\"（由 HGhubX 客户端隔离 WebView 让用户完成验证），确认 Stage 0 静态检查通过后用 pack-source.mjs <目录> --out-dir ./out 打包并导入 HGhubX 客户端实测（详见 checklist.md 配方 7）",
+          );
+        }
         if (/Unexpected token|JSON/i.test(msg) && runtimeState.lastFetch) {
           const lf = runtimeState.lastFetch;
           const looksHtml = lf.preview.startsWith("<");

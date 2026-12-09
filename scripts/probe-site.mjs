@@ -11,16 +11,21 @@
  *   [5] Copy-ready manifest.json recommendation card
  */
 import crypto from "node:crypto";
+import fs from "node:fs";
 
 const argv = process.argv.slice(2);
 let targetRaw = "";
 let detailOverride = "";
+let homeHtmlPath = "";
+let detailHtmlPath = "";
 let jsonMode = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--detail" && argv[i + 1]) detailOverride = argv[++i];
+  else if (argv[i] === "--home-html" && argv[i + 1]) homeHtmlPath = argv[++i];
+  else if (argv[i] === "--detail-html" && argv[i + 1]) detailHtmlPath = argv[++i];
   else if (argv[i] === "--json") jsonMode = true;
   else if (argv[i] === "--help" || argv[i] === "-h") {
-    console.log("用法：node scripts/probe-site.mjs <https://example.com> [--detail <url>] [--json]");
+    console.log("用法：node scripts/probe-site.mjs <https://example.com> [--detail <url>] [--home-html <file>] [--detail-html <file>] [--json]");
     process.exit(0);
   } else if (!argv[i].startsWith("-") && !targetRaw) {
     targetRaw = argv[i];
@@ -28,7 +33,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 if (!targetRaw || !/^https?:\/\//i.test(targetRaw)) {
-  console.error("Usage: node scripts/probe-site.mjs <https://example.com> [--detail <url>] [--json]");
+  console.error("Usage: node scripts/probe-site.mjs <https://example.com> [--detail <url>] [--home-html <file>] [--detail-html <file>] [--json]");
   process.exit(1);
 }
 
@@ -86,14 +91,16 @@ async function fetchRaw(url, headers = {}, timeoutMs = 8000) {
       signal: ctrl.signal,
     });
     const ct = res.headers.get("content-type") || "";
+    const cfMitigated = res.headers.get("cf-mitigated") || "";
     const buf = Buffer.from(await res.arrayBuffer());
-    return { ok: res.ok, status: res.status, finalUrl: res.url, contentType: ct, buf };
+    return { ok: res.ok, status: res.status, finalUrl: res.url, contentType: ct, cfMitigated, buf };
   } catch (err) {
     return {
       ok: false,
       status: 0,
       finalUrl: url,
       contentType: "",
+      cfMitigated: "",
       buf: Buffer.alloc(0),
       error: err?.message || String(err),
     };
@@ -815,7 +822,11 @@ function renderReport(r) {
   const hr = "─".repeat(78);
   const eq = "═".repeat(78);
   const lines = [];
-  const wafStr = r.cloudflareChallenge ? "疑似人机验证" : `无拦截 (HTTP ${r.status})`;
+  const wafStr = r.offlineHtmlMode
+    ? "离线 HTML 样本分析"
+    : r.cloudflareChallenge
+      ? `命中人机验证 (HTTP ${r.status})`
+      : `无拦截 (HTTP ${r.status})`;
   const row = (tag, label, val) => `  ${tag.padEnd(7)} ${padDisplay(label, 14)} ${val}`;
 
   lines.push(eq);
@@ -932,11 +943,15 @@ function renderReport(r) {
   lines.push("");
   lines.push("[5] 清单配置建议摘要（可直接照抄到 manifest.json）");
   lines.push(hr);
-  const routeText = r.archetype === "SSR_HTML"
-    ? "SSR_HTML -> 使用 host.htmlQuery(res.text, selector)，仅续读 checklist.md「配方 2：SSR HTML」"
-    : r.archetype === "MacCMS_JSON"
-      ? "MacCMS_JSON -> 仅续读 checklist.md「配方 1：MacCMS v10」解析 vod_play_url，无需寻找 HTML 选择器"
-      : `${r.archetype} -> 直接按 checklist.md 首屏执行卡编码，无需寻找 HTML 选择器`;
+  const routeText = r.archetype === "WAF_BLOCKED"
+    ? "WAF_BLOCKED -> 目标站命中 Cloudflare/WAF 人机验证，严禁编造接口或尝试绕过！请立刻停手并转读 checklist.md「配方 7：Cloudflare / 人机验证站点」，提示用户在浏览器过检后保存首页与 1 个详情页 HTML，再用 --home-html / --detail-html 离线分析"
+    : r.archetype === "SSR_HTML"
+      ? r.offlineHtmlMode
+        ? "SSR_HTML (离线样本) -> 使用 host.htmlQuery(res.text, selector)，续读 checklist.md「配方 2：SSR HTML」与「配方 7：Cloudflare / 人机验证站点」"
+        : "SSR_HTML -> 使用 host.htmlQuery(res.text, selector)，仅续读 checklist.md「配方 2：SSR HTML」"
+      : r.archetype === "MacCMS_JSON"
+        ? "MacCMS_JSON -> 仅续读 checklist.md「配方 1：MacCMS v10」解析 vod_play_url，无需寻找 HTML 选择器"
+        : `${r.archetype} -> 直接按 checklist.md 首屏执行卡编码，无需寻找 HTML 选择器`;
   lines.push(`  模式路由：${routeText}`);
   lines.push(`  推荐能力：${r.recommendedCapabilities.join(", ")}`);
   lines.push(`  建议验收搜索词：--search "${r.suggestedSearchKeyword}"`);
@@ -954,6 +969,7 @@ function renderReport(r) {
     : null;
   const recBlock = {
     network: {
+      ...(r.archetype === "WAF_BLOCKED" || r.offlineHtmlMode ? { mode: "browser" } : {}),
       origins: [r.activeApiOrigin],
       mediaOrigins: r.suggestedMediaOrigins,
       publishOrigins: [],
@@ -975,8 +991,15 @@ async function main() {
   const start = Date.now();
   const mediaOrigins = new Set();
 
-  // Stage 1: Homepage HTML
-  const home = await fetchText(targetRaw, undefined, 12000, "text/html,*/*");
+  // Stage 1: Homepage HTML (live fetch or user-saved offline HTML files)
+  const offlineHtmlMode = Boolean(homeHtmlPath || detailHtmlPath);
+  let home;
+  if (offlineHtmlMode) {
+    const homeText = homeHtmlPath ? fs.readFileSync(homeHtmlPath, "utf8") : "";
+    home = { ok: true, status: 200, finalUrl: targetRaw, contentType: "text/html", cfMitigated: "", buf: Buffer.from(homeText, "utf8"), text: homeText };
+  } else {
+    home = await fetchText(targetRaw, undefined, 12000, "text/html,*/*");
+  }
   const baseUrl = home.finalUrl || targetRaw;
   const origin = getOrigin(baseUrl) || targetRaw;
 
@@ -985,9 +1008,49 @@ async function main() {
     process.exit(1);
   }
 
-  const cfChallenge = /cf-browser-verification|Just a moment|challenge-platform|turnstile/i.test(home.text);
+  const cfChallenge = !offlineHtmlMode && (
+    Boolean(home.cfMitigated)
+    || /cf-browser-verification|Just a moment|challenge-platform|turnstile/i.test(home.text)
+  );
   const titleMatch = home.text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, " ").trim() : "(none)";
+
+  if (cfChallenge) {
+    const report = {
+      target: targetRaw,
+      status: home.status,
+      finalUrl: baseUrl,
+      title,
+      cloudflareChallenge: true,
+      offlineHtmlMode: false,
+      archetype: "WAF_BLOCKED",
+      elapsedMs: Date.now() - start,
+      inlineStates: [],
+      categoryFollowed: "",
+      navLinks: [],
+      detailLinks: [],
+      detailHtmlStreams: [],
+      jsBundlesCount: 0,
+      candidateApiHosts: [origin],
+      discoveredApiPaths: [],
+      cryptoSnippets: [],
+      cryptoMaterials: [],
+      liveProbes: [],
+      listDataArrayPath: "",
+      paginationCheck: null,
+      sampleSsrCardHtml: "",
+      ssrHints: null,
+      coverProbe: null,
+      streamProbe: null,
+      activeApiOrigin: origin,
+      observedMediaOrigins: [],
+      suggestedMediaOrigins: [],
+      recommendedCapabilities: ["home", "search", "detail.episodes", "playback.hls"],
+      suggestedSearchKeyword: "电影",
+    };
+    console.log(jsonMode ? JSON.stringify(report, null, 2) : renderReport(report));
+    return;
+  }
 
   const inlineStates = uniq(
     [...home.text.matchAll(/(?:window\.(__[A-Z0-9_]+__|INITIAL_STATE|NUXT|NEXT_DATA)\s*=|id=["']__NEXT_DATA__["']|var\s+(player_[a-z0-9_]+)\s*=|(\$_TSR))/gi)]
@@ -1007,7 +1070,7 @@ async function main() {
   let categoryHtml = "";
 
   // Auto-follow up to 2 category nav links when homepage has 0 detail links (e.g. landing/portal SSR sites)
-  if (detailLinks.length === 0 && navLinks.length > 0) {
+  if (!offlineHtmlMode && detailLinks.length === 0 && navLinks.length > 0) {
     const preferredCat = navLinks.find((l) =>
       /^\/(?:category|cat|list|vodtype|vod|type|channel|movies|videos|dramas|latest|hot)(?![a-z0-9])/i.test(l),
     );
@@ -1043,10 +1106,18 @@ async function main() {
     : detailLinks[0]
       ? resolveUrl(baseUrl, detailLinks[0])
       : "";
-  const detailPage = sampleDetailUrl ? await fetchText(sampleDetailUrl, `${origin}/`, 8000, "text/html,*/*") : null;
+  let detailPage = null;
+  if (offlineHtmlMode) {
+    if (detailHtmlPath) {
+      const detText = fs.readFileSync(detailHtmlPath, "utf8");
+      detailPage = { ok: true, status: 200, finalUrl: sampleDetailUrl || baseUrl, contentType: "text/html", text: detText };
+    }
+  } else if (sampleDetailUrl) {
+    detailPage = await fetchText(sampleDetailUrl, `${origin}/`, 8000, "text/html,*/*");
+  }
   let detailHtmlStreams = detailPage ? extractHtmlStreams(detailPage.text) : [];
   let playPageFollowed = "";
-  if (detailPage && detailHtmlStreams.length === 0) {
+  if (!offlineHtmlMode && detailPage && detailHtmlStreams.length === 0) {
     const detLinks = extractPageLinks(detailPage.text, origin);
     const playCandidate = detLinks.playLinks.find((l) => resolveUrl(sampleDetailUrl, l) !== sampleDetailUrl)
       || homePlayLinks.find((l) => resolveUrl(baseUrl, l) !== sampleDetailUrl);
@@ -1087,10 +1158,10 @@ async function main() {
     return res.filter((x) => x.ok);
   }
 
-  const hop1 = await fetchJsBatch(level1Urls, 10);
+  const hop1 = offlineHtmlMode ? [] : await fetchJsBatch(level1Urls, 10);
   const hop1Code = [home.text, detailPage?.text || "", ...hop1.map((x) => x.text)].join("\n");
-  const hop2 = await fetchJsBatch(extractDynamicJsRefs(hop1Code, origin, baseUrls), 8);
-  const hop3 = await fetchJsBatch(extractDynamicJsRefs(hop2.map((x) => x.text).join("\n"), origin, baseUrls), 4);
+  const hop2 = offlineHtmlMode ? [] : await fetchJsBatch(extractDynamicJsRefs(hop1Code, origin, baseUrls), 8);
+  const hop3 = offlineHtmlMode ? [] : await fetchJsBatch(extractDynamicJsRefs(hop2.map((x) => x.text).join("\n"), origin, baseUrls), 4);
 
   const allJsFiles = [...hop1, ...hop2, ...hop3];
   const allJsCode = allJsFiles.map((f) => f.text).join("\n");
@@ -1158,32 +1229,39 @@ async function main() {
   }
 
   let page1Items = [];
-  for (const base of apiBases) {
-    let hitList = false;
-    for (const ep of uniqueListEndpoints) {
-      const res = await probeJson(`${base}${ep}`, "LIST(p1)");
-      if (res && res.status === 200) {
-        const found = findArrayAndPath(res.data);
-        if (found && found.items.length > 0) {
-          activeApiOrigin = base;
-          activeListEndpoint = ep;
-          listDataArrayPath = found.path;
-          page1Items = found.items;
-          sampleItem = found.items[0];
-          const pEntry = liveProbes[liveProbes.length - 1];
-          pEntry.note = `数组路径=${found.path}（${found.items.length} 条），关键字段=${Object.keys(sampleItem).slice(0, 10).join(",")}`;
-          const cov = findFirstStringByKey(sampleItem, /cover|pic|poster|thumb|img/i);
-          if (cov) sampleCoverUrl = cov;
-          hitList = true;
-          break;
+  if (offlineHtmlMode) {
+    for (const u of [...homeImgs, ...detailHtmlStreams]) {
+      const orig = getOrigin(u);
+      if (orig) mediaOrigins.add(orig);
+    }
+  } else {
+    for (const base of apiBases) {
+      let hitList = false;
+      for (const ep of uniqueListEndpoints) {
+        const res = await probeJson(`${base}${ep}`, "LIST(p1)");
+        if (res && res.status === 200) {
+          const found = findArrayAndPath(res.data);
+          if (found && found.items.length > 0) {
+            activeApiOrigin = base;
+            activeListEndpoint = ep;
+            listDataArrayPath = found.path;
+            page1Items = found.items;
+            sampleItem = found.items[0];
+            const pEntry = liveProbes[liveProbes.length - 1];
+            pEntry.note = `数组路径=${found.path}（${found.items.length} 条），关键字段=${Object.keys(sampleItem).slice(0, 10).join(",")}`;
+            const cov = findFirstStringByKey(sampleItem, /cover|pic|poster|thumb|img/i);
+            if (cov) sampleCoverUrl = cov;
+            hitList = true;
+            break;
+          }
         }
       }
+      if (hitList) break;
     }
-    if (hitList) break;
   }
 
   // Standard MacCMS v10 fallback probe on origin (MacCMS SSR frontends rarely reference /api.php/provide/vod in homepage JS)
-  if (!activeListEndpoint) {
+  if (!offlineHtmlMode && !activeListEndpoint) {
     const macEp = "/api.php/provide/vod/?ac=list&pg=1";
     const r = await fetchText(`${origin}${macEp}`, `${origin}/`, 4000, "application/json,text/plain,*/*");
     if (r.status === 200 && r.text.trimStart().startsWith("{")) {
@@ -1220,7 +1298,7 @@ async function main() {
 
   // Parallel follow-up probes: page=2 pagination, detail, play, unknown-ID envelope, search hit & miss
   const extraTasks = [];
-  if (activeListEndpoint && /[?&](?:page|pg)=1\b/.test(activeListEndpoint)) {
+  if (!offlineHtmlMode && activeListEndpoint && /[?&](?:page|pg)=1\b/.test(activeListEndpoint)) {
     const p2Url = `${activeApiOrigin}${activeListEndpoint.replace(/([?&](?:page|pg)=)1\b/, "$12")}`;
     extraTasks.push(
       fetchText(p2Url, `${origin}/`, 7000, "application/json,text/plain,*/*").then((r) => {
@@ -1245,7 +1323,7 @@ async function main() {
   const isMacCms = Boolean(sampleId) && activeListEndpoint.includes("provide/vod");
   const isGenericRest = Boolean(sampleId) && Boolean(activeListEndpoint) && !isMacCms;
 
-  if (isMacCms) {
+  if (!offlineHtmlMode && isMacCms) {
     const basePath = activeListEndpoint.split("?")[0];
     extraTasks.push(
       probeJson(`${activeApiOrigin}${basePath}?ac=detail&ids=${sampleId}`, "DETAIL"),
@@ -1253,7 +1331,7 @@ async function main() {
       probeJson(`${activeApiOrigin}${basePath}?ac=detail&wd=${encodeURIComponent(suggestedSearchKeyword)}&pg=1`, "SEARCH_HIT"),
       probeJson(`${activeApiOrigin}${basePath}?ac=detail&wd=zzqx998877notfound&pg=1`, "SEARCH_MISS"),
     );
-  } else if (isGenericRest) {
+  } else if (!offlineHtmlMode && isGenericRest) {
     const listBase = activeListEndpoint.split("?")[0].replace(/\/$/, "");
     const escBase = listBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const detailTmpl = apiPaths.find((p) => new RegExp(`^${escBase}/\\{id\\}/?$`).test(p));
@@ -1287,7 +1365,7 @@ async function main() {
         probeJson(`${activeApiOrigin}${cleanSearch}?q=zzqx998877notfound&page=1&size=3`, "SEARCH_MISS"),
       );
     }
-  } else if (apiPaths.some((p) => /^\/api\/search/i.test(p))) {
+  } else if (!offlineHtmlMode && apiPaths.some((p) => /^\/api\/search/i.test(p))) {
     const searchPath = apiPaths.find((p) => /^\/api\/search/i.test(p)) || "/api/search";
     const sep = searchPath.includes("?") ? "&" : "?";
     const sUrl = searchPath.endsWith("=")
@@ -1327,10 +1405,12 @@ async function main() {
     }
     return last;
   }
-  const [coverProbe, streamProbe] = await Promise.all([
-    probeCover(sampleCoverUrl, referers, mediaOrigins, cryptoMaterials),
-    probeBestStream(),
-  ]);
+  const [coverProbe, streamProbe] = offlineHtmlMode
+    ? [null, null]
+    : await Promise.all([
+        probeCover(sampleCoverUrl, referers, mediaOrigins, cryptoMaterials),
+        probeBestStream(),
+      ]);
 
   const ssrSourceHtml = categoryHtml || home.text;
   let sampleSsrCardHtml = "";
@@ -1402,6 +1482,7 @@ async function main() {
     finalUrl: baseUrl,
     title,
     cloudflareChallenge: cfChallenge,
+    offlineHtmlMode,
     archetype,
     elapsedMs: Date.now() - start,
     inlineStates,
