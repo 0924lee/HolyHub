@@ -17,32 +17,29 @@
 
 ## AI 助手执行协议（收到制源请求时严格按此执行）
 
-当用户让你为一个目标网站制作或修复 HGhubX 视频源时，**不得跳步、不得凭空猜接口、不得未验收就交差**，按以下 5 步闭环执行：
+当用户让你为一个目标网站制作或修复 HGhubX 视频源时，**不得跳步、不得凭空猜接口、不得未验收就交差**；同时为了避免浪费轮次与上下文，**不要逐段通读整份 600+ 行文档，也不要一轮只跑一条 `curl`**，直接按以下 **4 步极速闭环** 合并命令推进：
 
-1. **先确认执行环境（无终端不盲写）**：
-   - 制作可用源需要实探目标站真实接口/媒体流并运行本地 Node.js 沙箱验收。
-   - 若你处于无法联网抓取目标站或无法执行终端命令的纯聊天环境，**不要编造假接口或假源**；应直接说明限制，建议用户改用带终端能力的 Coding AI，或请用户提供浏览器 F12 抓到的首页、搜索、详情、播放真实响应样本后再编写。
-2. **准备文档与官方验收/打包脚本**：
-   - 若当前目录不在 HGhubX 仓库内，先将仓库浅克隆到临时目录以获取完整文档和内置工具：
+1. **确认环境（无终端不盲写）**：
+   - 制作可用源需要实探目标站真实接口/媒体流并运行本地 Node.js 沙箱验收。若当前处于无法联网抓包或无法执行终端命令的纯聊天环境，**不要编造假接口**，直接说明限制并建议换用 Coding AI 或请用户提供 F12 抓包样本。
+2. **第 1 轮：一条命令同时拉 SDK + 自动探站**（把原本 15 轮探站压成 1 轮）：
+   ```sh
+   (test -d /tmp/hghubx-sdk/.git && git -C /tmp/hghubx-sdk pull --ff-only || git clone --depth 1 https://github.com/zxsos/HGhubX.git /tmp/hghubx-sdk) && node /tmp/hghubx-sdk/scripts/probe-site.mjs "<目标网址>"
+   ```
+   - `probe-site.mjs` 会自动拉取首页与关键 JS，直接输出状态码、CF 检测、候选 API 域名、`jsApiPaths` 与加密/媒体线索。
+3. **第 2 轮：一条合并命令实测核心接口与媒体流**（列表、搜索命中+乱码、详情、播放、封面头/魔数）：
+   - 根据 `probe-site.mjs` 输出的 API 域名与路径，在 **1 条 shell 命令** 里用 `curl` 或简短 `node -e` 一次核实：首页第 1/2 页、搜索、单个详情/播放地址、封面 HTTP 状态与魔数、`.m3u8` / `.mp4` 真实可播性及所需 `Referer`/解密参数。
+   - **按需查文档**：仅当遇到具体细节（如 AES 封面解密、HTML 解析、分页/账号扩展字段）时，再定向搜索本页「五、常用实战代码配方」或同目录 [`methods.md`](methods.md) / [`host.md`](host.md)，不要全文通读。
+4. **第 3–4 轮：直接写源码 + 一条命令完成打包与双验收，修到全绿交付单文件 JSON**：
+   - 在源目录写好 `manifest.json`（仅声明实际打通的能力，写全 `mediaOrigins`）与 `source.js`（严守顶部六条红线，禁用 `fetch`/`URL`/`URLSearchParams`/`atob`/`Buffer`/`console`/`setTimeout`/`require`/`import`/`host.storage.remove`）。
+   - 用一条命令完成语法检查、源码验收、打包与成品验收：
      ```sh
-     git clone --depth 1 https://github.com/zxsos/HGhubX.git /tmp/hghubx-sdk
+     node /tmp/hghubx-sdk/scripts/pack-source.mjs <源目录> --check \
+       && node /tmp/hghubx-sdk/scripts/verify-source.mjs <源目录> --search "<目标站可命中关键词>" \
+       && node /tmp/hghubx-sdk/scripts/pack-source.mjs <源目录> --out-dir ./out \
+       && node /tmp/hghubx-sdk/scripts/pack-source.mjs --check-package ./out/<源ID>-v<版本>.json \
+       && node /tmp/hghubx-sdk/scripts/verify-source.mjs ./out/<源ID>-v<版本>.json --search "<目标站可命中关键词>"
      ```
-     （目录已存在时执行 `git -C /tmp/hghubx-sdk pull --ff-only` 更新。）
-   - 以本页为核心流程，需要查扩展返回字段（榜单、标签、专题、评论、图文、账号）或 `manifest` 配置细则时，按需查阅同目录 [`methods.md`](methods.md) 与 [`host.md`](host.md)。
-3. **先实探目标站，再写代码**：
-   - 按下文「第 1 步」用 `curl` 或脚本拿齐真实接口/HTML、分页、搜索（命中词 + 随机乱码词）、详情选集、封面（含魔数与是否加密）、真实 HLS/MP4 流与防盗链头后再动手写 `manifest.json` 和 `source.js`。
-4. **必须自跑验收并修到全绿才交付**：
-   - 依次执行以下命令（将 `<源目录>`、`<源ID>`、`<版本>` 与 `<关键词>` 替换为实际值）：
-     ```sh
-     node /tmp/hghubx-sdk/scripts/pack-source.mjs <源目录> --check
-     node /tmp/hghubx-sdk/scripts/verify-source.mjs <源目录> --search "<目标站可命中关键词>"
-     node /tmp/hghubx-sdk/scripts/pack-source.mjs <源目录> --out-dir ./out
-     node /tmp/hghubx-sdk/scripts/pack-source.mjs --check-package ./out/<源ID>-v<版本>.json
-     node /tmp/hghubx-sdk/scripts/verify-source.mjs ./out/<源ID>-v<版本>.json --search "<目标站可命中关键词>"
-     ```
-   - 若任何一步失败（QuickJS 禁用 API、冷沙箱直开失败、未知 ID 未抛错、封面非 `https://`、播放流非 `200`/`206`、媒体域名遗漏 `mediaOrigins` 等），自行定位修复并重跑，直到全部退出码为 `0`。
-5. **交付单文件成品 JSON，而非两份散文件**：
-   - 最终必须交付打包好的单文件 `./out/<源ID>-v<版本>.json`（含 `schemaVersion: 1`、`manifest`、`code` 字符串且 `manifest.runtime.entry: "inline"`，可直接导入 HGhubX 客户端或上传至源广场），并简述实际通过的验证命令与结果，禁止把未运行过的检查写成已通过。
+   - 若任何一步失败，直接按报错修复并重跑，直到全部 exit `0`。最终交付打包好的**单文件** `./out/<源ID>-v<版本>.json`（含 `schemaVersion: 1`、`manifest`、`code` 且 `runtime.entry: "inline"`）及实测结果。
 
 ---
 
