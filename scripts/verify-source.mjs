@@ -5,7 +5,8 @@
 //   node scripts/verify-source.mjs <source-dir | package.json | share.txt> [options]
 //
 // Options:
-//   --search <keyword>   Keyword used for search hit test (default: "a")
+//   --search <keyword>   Keyword used for search hit test (auto-derived from home title if omitted)
+//   --pack <out-dir>     Pack verified single-file v1 JSON + share code on 100% PASS and re-check output
 //   --skip-media         Skip live cover and playback stream probing
 //   --skip-extended      Skip extended capability checks (category/rank/tags/topics/posts/related/comments)
 //   --json               Print structured JSON summary
@@ -31,14 +32,15 @@ const USAGE = `用法：
   node scripts/verify-source.mjs <源目录 | 成品.json | 分享口令.txt> [选项]
 
 选项：
-  --search <关键词>    搜索命中测试词（默认 "a"）
+  --search <关键词>    搜索命中测试词（省略时自动从首页首条标题提取）
+  --pack <输出目录>    全部验收通过后直接打包单文件 v1 JSON + 分享口令并回读自检
   --skip-media        跳过封面与播放流真实联网探活
   --skip-extended     跳过扩展能力检查（分类/榜单/标签/专题/帖子/相关/评论）
   --json              以 JSON 格式输出汇总结果
   --help, -h          显示本帮助`;
 
 function parseArgs(argv) {
-  const args = { target: "", search: "a", skipMedia: false, skipExtended: false, json: false, help: false };
+  const args = { target: "", search: "", packDir: "", skipMedia: false, skipExtended: false, json: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") args.help = true;
@@ -49,6 +51,10 @@ function parseArgs(argv) {
       const v = argv[++i];
       if (!v || v.startsWith("--")) throw new Error("--search 缺少关键词参数");
       args.search = v;
+    } else if (a === "--pack") {
+      const v = argv[++i];
+      if (!v || v.startsWith("--")) throw new Error("--pack 缺少输出目录参数");
+      args.packDir = v;
     } else if (!a.startsWith("-") && !args.target) {
       args.target = a;
     } else {
@@ -59,14 +65,32 @@ function parseArgs(argv) {
   return args;
 }
 
+function parseJsonWithHint(text, label, fixHint) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new VerifyError(`${label} 不是合法 JSON：${err?.message || err}`, fixHint);
+  }
+}
+
 function loadTargetPackage(targetPath) {
   const resolved = path.resolve(targetPath);
   const stat = fs.statSync(resolved);
   if (stat.isDirectory()) {
     const manifestPath = path.join(resolved, "manifest.json");
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (!fs.existsSync(manifestPath)) {
+      throw new VerifyError(`目录缺少 manifest.json：${manifestPath}`, "请先在源目录下创建合法的 manifest.json 与 source.js");
+    }
+    const manifest = parseJsonWithHint(
+      fs.readFileSync(manifestPath, "utf8"),
+      "manifest.json",
+      "manifest.json 必须是严格合法的纯 JSON（严禁包含 // 注释、/* */ 注释或尾随逗号）",
+    );
     const entry = manifest.runtime?.entry && manifest.runtime.entry !== "inline" ? manifest.runtime.entry : "source.js";
     const entryPath = path.resolve(resolved, entry);
+    if (!fs.existsSync(entryPath)) {
+      throw new VerifyError(`缺少入口脚本文件：${entryPath}`, `请确认 ${entry} 已写入源目录`);
+    }
     const code = fs.readFileSync(entryPath, "utf8");
     const meta = { ...manifest };
     const updateUrls = meta.updateUrls === undefined ? [] : meta.updateUrls;
@@ -87,24 +111,53 @@ function loadTargetPackage(targetPath) {
   if (raw.startsWith("hghubx-src://")) {
     const body = raw.slice("hghubx-src://".length).trim();
     const inflated = zlib.gunzipSync(Buffer.from(body, "base64url"));
-    return { pkg: JSON.parse(inflated.toString("utf8")), entryLabel: path.basename(resolved) };
+    return {
+      pkg: parseJsonWithHint(inflated.toString("utf8"), path.basename(resolved), "分享口令解压后不是合法 JSON"),
+      entryLabel: path.basename(resolved),
+    };
   }
-  return { pkg: JSON.parse(raw), entryLabel: path.basename(resolved) };
+  return {
+    pkg: parseJsonWithHint(raw, path.basename(resolved), "输入文件不是合法 JSON"),
+    entryLabel: path.basename(resolved),
+  };
 }
 
-/** Strip comments & string/template literals so forbidden-API scan avoids false positives in prose. */
+const REGEX_PREFIX_KEYWORDS = new Set([
+  "return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do", "instanceof",
+]);
+
+/**
+ * Lightweight JS lexer that strips comments, string contents, regex literal bodies, and static
+ * template quasi text while preserving newlines, string placeholders (""), regex placeholders (/(?:)/),
+ * and template `${...}` expressions so Stage 0 never gets corrupted by regex quotes (e.g. /'/g) or comments
+ * and still catches forbidden APIs inside `${...}`.
+ */
 function stripCodeStringsAndComments(code) {
   let out = "";
   let i = 0;
   const n = code.length;
+  let lastTokenKind = "op"; // "op" | "expr" (whether `/` starts a regex or division)
+  const templateBraceStack = [];
+
   while (i < n) {
     const ch = code[i];
     const next = code[i + 1];
+
+    // Whitespace
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      out += ch;
+      i++;
+      continue;
+    }
+
+    // Line comment
     if (ch === "/" && next === "/") {
       i += 2;
       while (i < n && code[i] !== "\n") i++;
       continue;
     }
+
+    // Block comment
     if (ch === "/" && next === "*") {
       i += 2;
       while (i < n && !(code[i] === "*" && code[i + 1] === "/")) {
@@ -114,19 +167,157 @@ function stripCodeStringsAndComments(code) {
       i += 2;
       continue;
     }
-    if (ch === "'" || ch === "\"" || ch === "`") {
+
+    // Regex literal (when `/` follows an operator/delimiter/prefix keyword)
+    if (ch === "/" && lastTokenKind === "op") {
+      out += "/(?:)/";
+      i++;
+      let inClass = false;
+      while (i < n && code[i] !== "\n") {
+        const c = code[i];
+        if (c === "\\") { i += 2; continue; }
+        if (c === "[") { inClass = true; i++; continue; }
+        if (c === "]") { inClass = false; i++; continue; }
+        if (c === "/" && !inClass) { i++; break; }
+        i++;
+      }
+      while (i < n && /[a-zA-Z]/.test(code[i])) {
+        out += code[i];
+        i++;
+      }
+      lastTokenKind = "expr";
+      continue;
+    }
+
+    // Single or double quoted string literal -> replace body with ""
+    if (ch === "'" || ch === "\"") {
       const quote = ch;
-      out += " ";
+      out += "\"\"";
       i++;
       while (i < n && code[i] !== quote) {
-        if (code[i] === "\\") { i += 2; continue; }
+        if (code[i] === "\\") {
+          if (code[i + 1] === "\n") out += "\n";
+          i += 2;
+          continue;
+        }
         if (code[i] === "\n") out += "\n";
         i++;
       }
-      i++;
+      if (i < n) i++;
+      lastTokenKind = "expr";
       continue;
     }
+
+    // Template literal -> keep `${...}` expressions intact, replace static text with spaces
+    if (ch === "`") {
+      out += " ";
+      i++;
+      while (i < n) {
+        if (code[i] === "\\") {
+          if (code[i + 1] === "\n") out += "\n";
+          i += 2;
+          continue;
+        }
+        if (code[i] === "`") {
+          i++;
+          lastTokenKind = "expr";
+          break;
+        }
+        if (code[i] === "$" && code[i + 1] === "{") {
+          out += " ";
+          i += 2;
+          templateBraceStack.push(0);
+          lastTokenKind = "op";
+          break;
+        }
+        if (code[i] === "\n") out += "\n";
+        i++;
+      }
+      continue;
+    }
+
+    // Track braces inside template `${...}` expressions
+    if (templateBraceStack.length > 0) {
+      if (ch === "{") {
+        templateBraceStack[templateBraceStack.length - 1]++;
+        out += ch;
+        i++;
+        lastTokenKind = "op";
+        continue;
+      }
+      if (ch === "}") {
+        const depth = templateBraceStack[templateBraceStack.length - 1];
+        if (depth === 0) {
+          templateBraceStack.pop();
+          out += " ";
+          i++;
+          // Resume scanning template literal body until next `${` or closing `` ` ``
+          while (i < n) {
+            if (code[i] === "\\") {
+              if (code[i + 1] === "\n") out += "\n";
+              i += 2;
+              continue;
+            }
+            if (code[i] === "`") {
+              i++;
+              lastTokenKind = "expr";
+              break;
+            }
+            if (code[i] === "$" && code[i + 1] === "{") {
+              out += " ";
+              i += 2;
+              templateBraceStack.push(0);
+              lastTokenKind = "op";
+              break;
+            }
+            if (code[i] === "\n") out += "\n";
+            i++;
+          }
+          continue;
+        }
+        templateBraceStack[templateBraceStack.length - 1]--;
+        out += ch;
+        i++;
+        lastTokenKind = "expr";
+        continue;
+      }
+    }
+
+    // Identifiers / keywords
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[\w$]/.test(code[i])) i++;
+      const word = code.slice(start, i);
+      out += word;
+      lastTokenKind = REGEX_PREFIX_KEYWORDS.has(word) ? "op" : "expr";
+      continue;
+    }
+
+    // Numbers
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[\w.]/.test(code[i])) i++;
+      out += code.slice(start, i);
+      lastTokenKind = "expr";
+      continue;
+    }
+
+    // Closing brackets end an expression (`.` + `/` is division, `) / x` is division)
     out += ch;
+    if (ch === ")" || ch === "]" || ch === "}") {
+      lastTokenKind = "expr";
+    } else if (ch === "+" && next === "+") {
+      out += next;
+      i++;
+      // Keep lastTokenKind
+    } else if (ch === "-" && next === "-") {
+      out += next;
+      i++;
+    } else {
+      lastTokenKind = "op";
+    }
     i++;
   }
   return out;
@@ -134,6 +325,7 @@ function stripCodeStringsAndComments(code) {
 
 const FORBIDDEN_PATTERNS = [
   { name: "fetch()", re: /(^|[^\w.$])fetch\s*\(/g, hint: "改用 host.fetchAsync / host.fetch" },
+  { name: "XMLHttpRequest", re: /(^|[^\w.$])XMLHttpRequest\b/g, hint: "改用 host.fetchAsync({ url, method, headers, timeoutMs })" },
   { name: "new URL()", re: /\bnew\s+URL\s*\(/g, hint: "改用字符串拼接与正则解析" },
   { name: "new URLSearchParams()", re: /\bnew\s+URLSearchParams\s*\(/g, hint: "改用 encodeURIComponent 手动拼查询串" },
   { name: "atob()", re: /(^|[^\w.$])atob\s*\(/g, hint: "改用 host.crypto.base64Decode" },
@@ -144,23 +336,124 @@ const FORBIDDEN_PATTERNS = [
   { name: "setTimeout/setInterval", re: /(^|[^\w.$])set(?:Timeout|Interval)\s*\(/g, hint: "改用 host.fetch / host.fetchAsync 的 timeoutMs" },
   { name: "AbortController", re: /\bnew\s+AbortController\s*\(/g, hint: "改用 timeoutMs 参数" },
   { name: "DOMParser", re: /\bnew\s+DOMParser\s*\(/g, hint: "改用 host.htmlQuery(html, selector)" },
+  { name: "window/document", re: /(^|[^\w.$])(?:window|document)\s*\./g, hint: "QuickJS 无浏览器 DOM；HTML 解析请用 host.htmlQuery(html, selector)" },
+  { name: "crypto.subtle/create*", re: /(^|[^\w.$])crypto\s*\.\s*(?:subtle|createHash|createHmac|createCipheriv|createDecipheriv|randomBytes)\b/g, hint: "改用 host.crypto.*（如 host.crypto.sha256Hex / aesCbcDecrypt）" },
   { name: "require()", re: /(^|[^\w.$])require\s*\(/g, hint: "插件须单文件自包含，禁止 require" },
+  { name: "eval/new Function", re: /(?:^|[^\w.$])eval\s*\(|\bnew\s+Function\s*\(/g, hint: "禁止动态代码求值，改用 JSON.parse 或正则解析" },
   { name: "host.storage.remove/delete/clear", re: /\bhost\.storage\.(?:remove|delete|clear)\s*\(/g, hint: "删除键请用 host.storage.set(key, null)" },
 ];
+
+const ALLOWED_HOST_KEYS = new Set(["info", "auth", "fetch", "fetchAsync", "browserFetch", "htmlQuery", "crypto", "storage"]);
 
 function scanForbiddenApis(code) {
   const stripped = stripCodeStringsAndComments(code);
   const lines = stripped.split("\n");
+  const rawLines = code.split("\n");
   const hits = [];
+
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
+    const rawLine = (rawLines[idx] || "").trim().slice(0, 120);
     for (const rule of FORBIDDEN_PATTERNS) {
       rule.re.lastIndex = 0;
       if (rule.re.test(line)) {
-        hits.push({ line: idx + 1, name: rule.name, hint: rule.hint });
+        hits.push({ code: "FORBIDDEN_API", line: idx + 1, name: rule.name, src: rawLine, hint: rule.hint });
       }
     }
+    // Weak-model hallucination: ESM export/import
+    if (/^\s*export\s+(?:default|const|let|var|function|async\s+function|\{)/.test(line) || /^\s*import\s+.+\s+from\s+/.test(line)) {
+      hits.push({
+        code: "EXPORT_ESM",
+        line: idx + 1,
+        name: "ESM import/export",
+        src: rawLine,
+        hint: "禁止 ESM 语法；末尾统一使用 CommonJS：module.exports = { init, home, search, detail, playback };",
+      });
+    }
+    // Weak-model hallucination: host.<unknown> (e.g., host.http / host.request / host.net / host.dom)
+    for (const m of line.matchAll(/\bhost\.([A-Za-z_$][\w$]*)/g)) {
+      const prop = m[1];
+      if (!ALLOWED_HOST_KEYS.has(prop)) {
+        const isHttp = /^(?:http|request|net|get|post|ajax|client|axios)$/i.test(prop);
+        const isDom = /^(?:dom|html|parse|query|cheerio)$/i.test(prop);
+        hits.push({
+          code: "HOST_API_INVALID",
+          line: idx + 1,
+          name: `host.${prop}`,
+          src: rawLine,
+          hint: isHttp
+            ? "沙箱不存在 host." + prop + "；网络请求唯一写法：host.fetchAsync({ url, method: \"GET\", headers, timeoutMs: 10000 })（返回 { ok, status, text }）"
+            : isDom
+              ? "沙箱不存在 host." + prop + "；HTML 解析请用 host.htmlQuery(html, selector)"
+              : `沙箱不存在 host.${prop}；可用 host 属性仅为：${[...ALLOWED_HOST_KEYS].join(", ")}`,
+        });
+      }
+    }
+    // Weak-model hallucination: destructuring unknown host props `const { http } = host`
+    const destr = line.match(/\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*host\b/);
+    if (destr) {
+      for (const tok of destr[1].split(",")) {
+        const prop = tok.split(":")[0].trim();
+        if (prop && /^[A-Za-z_$][\w$]*$/.test(prop) && !ALLOWED_HOST_KEYS.has(prop)) {
+          hits.push({
+            code: "HOST_API_INVALID",
+            line: idx + 1,
+            name: `const { ${prop} } = host`,
+            src: rawLine,
+            hint: `沙箱不存在 host.${prop}；网络请求请用 host.fetchAsync({ url, method, headers, timeoutMs })`,
+          });
+        }
+      }
+    }
+    // Weak-model hallucination: positional args host.fetchAsync(url, opts) or host.fetchAsync("...") — checked on stripped `line` so comments never false-positive!
+    if (/\bhost\.fetch(?:Async)?\s*\(\s*(?:""|[^,{}]+,)/.test(line) && !/\bhost\.fetch(?:Async)?\s*\(\s*\{/.test(line)) {
+      hits.push({
+        code: "FETCH_ARGS_STYLE",
+        line: idx + 1,
+        name: "host.fetchAsync 位置参数",
+        src: rawLine,
+        hint: "host.fetchAsync 只接受单个配置对象，改为：host.fetchAsync({ url, method: \"GET\", headers, timeoutMs: 10000 })",
+      });
+    }
+    // Weak-model hallucination: missing await on host.fetchAsync(...).text / .ok / .status
+    if (/\bhost\.fetchAsync\s*\([^)]*\)\s*\.\s*(?:text|ok|status|headers|cookies|cookieHeader)\b/.test(line)) {
+      hits.push({
+        code: "FETCH_NO_AWAIT",
+        line: idx + 1,
+        name: "host.fetchAsync 缺少 await/.then",
+        src: rawLine,
+        hint: "host.fetchAsync 返回 Promise；请使用 await host.fetchAsync({ ... }) 或 .then(function (res) { ... }) 再读取 res.text",
+      });
+    }
+    // Weak-model hallucination: res.bodyText / res.responseText / res.json() / res.text() / JSON.parse(res.body)
+    if (
+      /\b(?:res|resp|response|r)\.(?:bodyText|responseText)\b/.test(line) ||
+      /\b(?:res|resp|response|r)\.(?:json|text)\s*\(\s*\)/.test(line) ||
+      /\bJSON\.parse\s*\(\s*(?:res|resp|response|r)\.body\b/.test(line)
+    ) {
+      hits.push({
+        code: "FETCH_RES_HALLUCINATION",
+        line: idx + 1,
+        name: "不存在的响应字段/方法",
+        src: rawLine,
+        hint: "host.fetchAsync 返回纯对象 { ok, status, text }（text 是字符串不是函数）；改读 res.text 并用 JSON.parse(res.text)",
+      });
+    }
   }
+
+  // Weak-model hallucination: forgot module.exports (wrote `var source = { ... }` or `exports = { ... }`)
+  const hasModuleExports = /\bmodule\.exports\b/.test(stripped) || /\bexports\.[A-Za-z_$]/.test(stripped);
+  const hasBadBareExports = /^\s*exports\s*=\s*\{/m.test(stripped);
+  if (!hasModuleExports || hasBadBareExports) {
+    hits.push({
+      code: "EXPORT_MISSING",
+      line: Math.max(1, lines.length),
+      name: hasBadBareExports ? "exports = { ... } 覆盖导出" : "缺少 module.exports",
+      src: (rawLines[rawLines.length - 1] || "").trim().slice(0, 120),
+      hint: "沙箱只读取 module.exports；请在 source.js 末尾改为：module.exports = { init, home, search, detail, playback };",
+    });
+  }
+
   return hits;
 }
 
@@ -197,6 +490,7 @@ function parseSetCookies(res) {
 }
 
 function decodeHtmlEntities(str) {
+  const safeCodePoint = (cp, fallback) => (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : fallback);
   return String(str || "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
@@ -204,8 +498,8 @@ function decodeHtmlEntities(str) {
     .replace(/&quot;/g, "\"")
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&nbsp;/g, " ")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+    .replace(/&#x([0-9a-f]+);/gi, (full, hex) => safeCodePoint(parseInt(hex, 16), full))
+    .replace(/&#(\d+);/g, (full, dec) => safeCodePoint(parseInt(dec, 10), full));
 }
 
 function parseHtmlTree(html) {
@@ -603,11 +897,23 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
   const baseUrl = (manifest.network?.origins || []).find((o) => !o.includes("*")) || "";
   let inflight = 0;
   let totalAsync = 0;
+  const runtimeState = { lastFetch: null };
 
   const doFetchAsync = async (req) => {
-    const url = String(req?.url || "");
+    if (!req || typeof req !== "object" || typeof req.url !== "string") {
+      throw new VerifyError(
+        "host.fetchAsync 入参必须为 { url, method, headers, timeoutMs } 配置对象",
+        "改为：host.fetchAsync({ url: getBaseUrl() + path, method: \"GET\", headers, timeoutMs: 10000 })",
+      );
+    }
+    const url = String(req.url || "");
     if (!originAllowed(url, allowedOrigins)) {
-      throw new Error(`ORIGIN_NOT_ALLOWED: ${url}（必须在 manifest.network.origins 中声明，mediaOrigins 不计入）`);
+      let blockedOrig = url;
+      try { blockedOrig = new URL(url).origin; } catch {}
+      throw new VerifyError(
+        `ORIGIN_NOT_ALLOWED: ${url}（不在 manifest.network.origins 白名单中，mediaOrigins 不计入）`,
+        `将 "${blockedOrig}" 加入 manifest.network.origins`,
+      );
     }
     if (inflight >= 8) throw new Error("TOO_MANY_INFLIGHT_FETCH_ASYNC (> 8)");
     if (totalAsync >= 32) throw new Error("TOO_MANY_PENDING_FETCH_ASYNC (> 32)");
@@ -633,6 +939,12 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > MAX_RESPONSE_BYTES) throw new Error("RESPONSE_TOO_LARGE (> 2 MiB)");
       const { cookies, cookieHeader } = parseSetCookies(res);
+      const text = req.responseType === "base64" ? "" : buf.toString("utf8");
+      runtimeState.lastFetch = {
+        url: res.url || url,
+        status: res.status,
+        preview: text.replace(/\s+/g, " ").trim().slice(0, 100),
+      };
       return {
         ok: res.ok,
         status: res.status,
@@ -640,7 +952,7 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
         headers: Object.fromEntries(res.headers.entries()),
         cookies,
         cookieHeader,
-        text: req.responseType === "base64" ? "" : buf.toString("utf8"),
+        text,
         bodyBase64: req.responseType === "base64" ? buf.toString("base64") : undefined,
       };
     } finally {
@@ -649,7 +961,7 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
     }
   };
 
-  const host = Object.freeze({
+  const rawHost = Object.freeze({
     info: Object.freeze({
       sourceId: manifest.id,
       name: manifest.name,
@@ -686,23 +998,91 @@ function createStrictSandbox(pkg, entryLabel, storageMap, stats) {
     }),
   });
 
+  const PROXY_IGNORE = new Set(["then", "toJSON", "valueOf", "toString", "constructor", "__esModule", "inspect"]);
+  const host = new Proxy(rawHost, {
+    get(target, prop, receiver) {
+      if (typeof prop === "symbol" || PROXY_IGNORE.has(prop) || prop in target) {
+        return Reflect.get(target, prop, receiver);
+      }
+      const p = String(prop);
+      const isHttp = /^(?:http|request|net|get|post|ajax|client|axios)$/i.test(p);
+      throw new VerifyError(
+        `沙箱不存在 host.${p}（可用 host 属性：${[...ALLOWED_HOST_KEYS].join(", ")}）`,
+        isHttp
+          ? "网络请求唯一写法：host.fetchAsync({ url, method: \"GET\", headers, timeoutMs: 10000 })（返回 { ok, status, text }）"
+          : `仅可使用沙箱已提供的 host 属性：${[...ALLOWED_HOST_KEYS].join(", ")}`,
+      );
+    },
+  });
+
   // Intentionally omit Node/Browser globals (URL, fetch, console, Buffer, atob, setTimeout, require, etc.).
   const ctx = vm.createContext({ host });
   vm.runInContext(
     `const __mod = { exports: {} };\n(function(module, exports, host) {\n${pkg.code}\n})(__mod, __mod.exports, host);\n__mod.exports;`,
     ctx,
-    { filename: entryLabel, timeout: 12000 },
+    { filename: entryLabel, lineOffset: -2, timeout: 12000 },
   );
   const exportsObj = vm.runInContext("__mod.exports", ctx);
+  const sourceLines = pkg.code.split("\n");
   return {
     exports: exportsObj,
     call: async (name, input = {}) => {
       totalAsync = 0;
       const fn = exportsObj?.[name];
-      if (typeof fn !== "function") throw new Error(`未导出方法：${name}`);
-      return await fn.call(exportsObj, input, host);
+      if (typeof fn !== "function") {
+        const exportedKeys = exportsObj && typeof exportsObj === "object" ? Object.keys(exportsObj) : [];
+        throw new VerifyError(
+          `未导出方法：${name}（当前 module.exports 键：[${exportedKeys.join(", ")}]）`,
+          "确保 source.js 末尾写：module.exports = { init, home, search, detail, playback }; 且包含所有 manifest.capabilities 启用的方法",
+        );
+      }
+      try {
+        return await fn.call(exportsObj, input, host);
+      } catch (err) {
+        if (err instanceof VerifyError) throw err;
+        const msg = String(err?.message || err);
+        const lineMatch = String(err?.stack || "").match(new RegExp(`${entryLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+)`));
+        const lineNum = lineMatch ? Number(lineMatch[1]) : 0;
+        const srcPreview = lineNum > 0 && sourceLines[lineNum - 1] ? `（L${lineNum}: ${sourceLines[lineNum - 1].trim().slice(0, 90)}）` : "";
+        if (/Unexpected token|JSON/i.test(msg) && runtimeState.lastFetch) {
+          const lf = runtimeState.lastFetch;
+          const looksHtml = lf.preview.startsWith("<");
+          throw new VerifyError(
+            `${name}() 解析 JSON 失败${srcPreview}：最近请求 HTTP ${lf.status} ${lf.url} 返回 "${lf.preview.slice(0, 70)}"`,
+            looksHtml
+              ? "上游返回了 HTML 而非 JSON：若为 SSR 站请改用 host.htmlQuery(res.text, selector)；若为 API 站请核对路径与 Referer/Accept 请求头"
+              : "检查 res.ok 与请求路径，确认上游返回合法 JSON 后再 JSON.parse(res.text)",
+          );
+        }
+        if (/Cannot read properties of (?:undefined|null)/i.test(msg)) {
+          throw new VerifyError(
+            `${name}() 运行时空引用错误${srcPreview}：${msg}`,
+            "检查 host.fetchAsync 返回字段（仅 res.ok / res.status / res.text，无 res.bodyText），并对上游列表/对象做空值兜底",
+          );
+        }
+        throw err;
+      }
     },
   };
+}
+
+const LIVE_MEDIA_TIMEOUT_MS = 12000;
+
+/** 1:1 parity with src-tauri/src/media_referer.rs::get_with_fallback_for */
+async function fetchMediaWithRefererFallback(url, headers, customReferer, defaultOrigin, timeoutMs = LIVE_MEDIA_TIMEOUT_MS) {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+  if (!customReferer && res.status === 403 && headers.Referer && defaultOrigin) {
+    let crossOrigin = false;
+    try {
+      crossOrigin = new URL(res.url || url).origin !== new URL(defaultOrigin).origin;
+    } catch { /* ignore */ }
+    if (crossOrigin) {
+      const noRefHeaders = { ...headers };
+      delete noRefHeaders.Referer;
+      return await fetch(url, { headers: noRefHeaders, signal: AbortSignal.timeout(timeoutMs) });
+    }
+  }
+  return res;
 }
 
 async function probeMedia(manifest, playInfo) {
@@ -711,6 +1091,7 @@ async function probeMedia(manifest, playInfo) {
   const isMp4 = !inlinePlaylist && !/\.m3u8(\?|$)/i.test(playUrl) && Boolean(manifest.capabilities?.playback?.mp4);
   const defaultOrigin = (manifest.network?.origins || []).find((o) => !o.includes("*")) || "";
   const headers = playInfo?.headers || {};
+  const customReferer = Boolean(headers.Referer);
   const reqHeaders = {
     "User-Agent": headers["User-Agent"] || "Mozilla/5.0",
     ...(headers.Referer ? { Referer: headers.Referer } : (defaultOrigin ? { Referer: `${defaultOrigin}/` } : {})),
@@ -719,10 +1100,12 @@ async function probeMedia(manifest, playInfo) {
   const seenOrigins = new Set();
   const track = (u) => { try { seenOrigins.add(new URL(u).origin); } catch { /* ignore */ } };
   const unlisted = () => [...seenOrigins].filter((o) => !originAllowed(`${o}/`, manifest.network?.mediaOrigins));
+  const doFetch = (u, extra = {}) =>
+    fetchMediaWithRefererFallback(u, { ...reqHeaders, ...extra }, customReferer, defaultOrigin);
 
   if (isMp4) {
     track(playUrl);
-    const r = await fetch(playUrl, { headers: { ...reqHeaders, Range: "bytes=0-1023" } });
+    const r = await doFetch(playUrl, { Range: "bytes=0-1023" });
     track(r.url);
     const buf = Buffer.from(await r.arrayBuffer());
     return {
@@ -741,7 +1124,7 @@ async function probeMedia(manifest, playInfo) {
     || decryptList.some((d) => d?.kind === "bytes" && (d.target === "playlist" || d.target === "all"));
   if (!mediaText) {
     track(playUrl);
-    const r1 = await fetch(playUrl, { headers: reqHeaders });
+    const r1 = await doFetch(playUrl);
     track(r1.url);
     const buf1 = Buffer.from(await r1.arrayBuffer());
     mediaUrl = r1.url;
@@ -767,7 +1150,7 @@ async function probeMedia(manifest, playInfo) {
   if (sub && mediaUrl) {
     const subUrl = new URL(sub, mediaUrl).toString();
     track(subUrl);
-    const r2 = await fetch(subUrl, { headers: reqHeaders });
+    const r2 = await doFetch(subUrl);
     track(r2.url);
     const t2 = await r2.text();
     if (!r2.ok || !t2.includes("#EXTM3U")) {
@@ -784,7 +1167,7 @@ async function probeMedia(manifest, playInfo) {
     if (km) {
       const keyUrl = new URL(km[1], mediaUrl).toString();
       track(keyUrl);
-      const rk = await fetch(keyUrl, { headers: reqHeaders });
+      const rk = await doFetch(keyUrl);
       track(rk.url);
       if (!rk.ok) return { ok: false, stage: "key", status: rk.status, unlisted: unlisted() };
     }
@@ -793,7 +1176,7 @@ async function probeMedia(manifest, playInfo) {
   if (!seg || !mediaUrl) return { ok: false, stage: "empty_playlist", status: 200, unlisted: unlisted() };
   const segUrl = new URL(seg, mediaUrl).toString();
   track(segUrl);
-  const rs = await fetch(segUrl, { headers: reqHeaders });
+  const rs = await doFetch(segUrl, { Range: "bytes=0-4095" });
   track(rs.url);
   const sb = Buffer.from(await rs.arrayBuffer());
   return {
@@ -807,11 +1190,254 @@ async function probeMedia(manifest, playInfo) {
 
 function assertPositiveSafeInt(value, label) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${label} 必须是正安全整数，实际为：${JSON.stringify(value)}`);
+    throw new VerifyError(
+      `${label} 必须是正安全整数，实际为：${JSON.stringify(value)}`,
+      `将 ${label} 转为正安全整数（如 Number(rawId) 并校验 Number.isSafeInteger(id) && id > 0）`,
+    );
   }
 }
 
+class VerifyError extends Error {
+  constructor(message, fixHint = "") {
+    super(message);
+    this.fixHint = fixHint;
+  }
+}
+
+/** 1:1 parity with src-tauri/src/media_unwrap.rs::image_kind */
+function detectPlainImageKind(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8) return "image/jpeg";
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  if (buf.length >= 16 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = buf.subarray(8, 12).toString("ascii");
+    if (/^(?:avif|avis|heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return `image/${brand.startsWith("avi") ? "avif" : "heif"}`;
+  }
+  return null;
+}
+
+/** 1:1 parity with src-tauri/src/media_unwrap.rs::scan_image_magic_offset */
+function scanImageMagicOffset(buf, maxScanBytes = 4096) {
+  if (!buf || buf.length < 12) return null;
+  const limit = Math.min(Number(maxScanBytes) || 4096, buf.length - 12);
+  for (let i = 0; i <= limit; i++) {
+    const slice = buf.subarray(i);
+    if (slice[0] === 0xff && slice[1] === 0xd8 && slice[2] === 0xff && slice[3] >= 0xc0) {
+      return { offset: i, kind: "image/jpeg" };
+    }
+    if (slice[0] === 0x89 && slice[1] === 0x50 && slice[2] === 0x4e && slice[3] === 0x47) {
+      return { offset: i, kind: "image/png" };
+    }
+    if (slice[0] === 0x47 && slice[1] === 0x49 && slice[2] === 0x46 && slice[3] === 0x38) {
+      return { offset: i, kind: "image/gif" };
+    }
+    if (
+      slice[0] === 0x52 && slice[1] === 0x49 && slice[2] === 0x46 && slice[3] === 0x46 &&
+      slice.subarray(8, 12).toString("ascii") === "WEBP"
+    ) {
+      return { offset: i, kind: "image/webp" };
+    }
+    if (slice.length >= 16 && slice.subarray(4, 8).toString("ascii") === "ftyp") {
+      const brand = slice.subarray(8, 12).toString("ascii");
+      if (/^(?:avif|avis|heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) {
+        return { offset: i, kind: `image/${brand.startsWith("avi") ? "avif" : "heif"}` };
+      }
+    }
+  }
+  return null;
+}
+
+function stripPkcs7Lenient(buf) {
+  if (!buf || buf.length === 0) return buf;
+  const pad = buf[buf.length - 1];
+  if (pad > 0 && pad <= 16 && buf.length >= pad) {
+    let ok = true;
+    for (let i = buf.length - pad; i < buf.length; i++) {
+      if (buf[i] !== pad) { ok = false; break; }
+    }
+    if (ok) return buf.subarray(0, buf.length - pad);
+  }
+  return buf;
+}
+
+/** 1:1 parity with src-tauri/src/source/manifest.rs::decode_fixed_key_material & decode_xor_key_material */
+function decodeImageKeyMaterial(raw, expectedLen, keyEncoding) {
+  const s = String(raw ?? "");
+  const enc = keyEncoding ? String(keyEncoding).trim().toLowerCase() : "";
+  if (enc === "hex") return Buffer.from(s.trim(), "hex");
+  if (enc === "base64") return Buffer.from(s.trim().replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  if (enc === "utf8") return Buffer.from(s, "utf8");
+  // Default Rust/preflight behavior: exact untrimmed ASCII length first (for AES), else trimmed base64/base64url
+  if (!expectedLen) return Buffer.from(s, "utf8");
+  if (s.length === expectedLen && !/[^\x00-\x7f]/.test(s)) return Buffer.from(s, "utf8");
+  const trimmed = s.trim();
+  const b64 = Buffer.from(trimmed.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  if (b64.length === expectedLen) return b64;
+  return Buffer.from(s, "utf8");
+}
+
+/** 1:1 parity with src-tauri/src/media_unwrap.rs::decode_image_sync & manifest.rs::parse_image_decrypt */
+function verifyCoverBytesWithSpec(rawBuf, spec) {
+  if (!rawBuf || rawBuf.length === 0) {
+    return { ok: false, reason: "封面响应体为空", fix: "确认封面 URL 与 manifest.media.imageHeaders.Referer 可正常返回图片字节" };
+  }
+  const plainDirect = detectPlainImageKind(rawBuf);
+  if (!spec) {
+    if (plainDirect) return { ok: true, kind: plainDirect, mode: "plaintext", outBytes: rawBuf.length };
+    const hex = rawBuf.subarray(0, 12).toString("hex");
+    const ascii = rawBuf.subarray(0, 24).toString("utf8").replace(/[^\x20-\x7e]/g, ".");
+    return {
+      ok: false,
+      reason: `封面响应非明文图片且未声明 manifest.media.imageDecrypt（首 12 字节 hex=${hex}, ascii="${ascii}"）`,
+      fix: "若封面已加密，请将 probe-site.mjs 第 [5] 节输出的 imageDecrypt 块粘贴进 manifest.json 的 media 字段；若返回 HTML/403，请配置 manifest.media.imageHeaders.Referer",
+    };
+  }
+
+  const alg = String(spec.algorithm || "").trim().toLowerCase();
+  if (alg === "prefix-strip") {
+    const hasStrip = spec.stripBytes !== undefined && spec.stripBytes !== null;
+    if (hasStrip) {
+      const strip = Number(spec.stripBytes || 0);
+      if (strip > 0 && rawBuf.length > strip) {
+        const k = detectPlainImageKind(rawBuf.subarray(strip));
+        if (k) return { ok: true, kind: k, mode: alg, outBytes: rawBuf.length - strip };
+      }
+      if (plainDirect) return { ok: true, kind: plainDirect, mode: "plaintext-passthrough", outBytes: rawBuf.length };
+      return { ok: false, reason: "prefix-strip 剥离后仍非有效图片魔数", fix: "核对 manifest.media.imageDecrypt.stripBytes 长度是否正确" };
+    }
+    // Rust manifest.rs:2022 maps prefix-strip without stripBytes to MagicScan { max_scan_bytes: unwrap_or(4096) }
+    if (plainDirect) return { ok: true, kind: plainDirect, mode: "plaintext-passthrough", outBytes: rawBuf.length };
+    const maxScan = Number(spec.maxScanBytes || 4096);
+    const hit = scanImageMagicOffset(rawBuf, maxScan);
+    if (hit) return { ok: true, kind: hit.kind, mode: "prefix-strip(magic-scan)", outBytes: rawBuf.length - hit.offset };
+    return { ok: false, reason: `prefix-strip(magic-scan) 在前 ${maxScan} 字节内未找到图片魔数`, fix: "增大 maxScanBytes 或指定正确的 stripBytes" };
+  }
+
+  if (alg === "xor") {
+    const key = decodeImageKeyMaterial(spec.key, 0, spec.keyEncoding);
+    const offset = Number(spec.offset || 0);
+    const limit = spec.limit ? Number(spec.limit) : rawBuf.length;
+    if (offset === 0 && plainDirect) return { ok: true, kind: plainDirect, mode: "plaintext-passthrough", outBytes: rawBuf.length };
+    const out = Buffer.from(rawBuf);
+    const end = Math.min(out.length, offset + limit);
+    for (let i = offset; i < end; i++) out[i] ^= key[(i - offset) % key.length];
+    const k = detectPlainImageKind(out);
+    if (k) return { ok: true, kind: k, mode: alg, outBytes: out.length };
+    return { ok: false, reason: "XOR 解密后未命中有效图片魔数", fix: "核对 manifest.media.imageDecrypt 的 key / keyEncoding / offset / limit" };
+  }
+
+  if (plainDirect) {
+    return { ok: true, kind: plainDirect, mode: "plaintext-passthrough", outBytes: rawBuf.length, warn: "响应本身已是明文图片，如非混排站点可移除冗余 imageDecrypt" };
+  }
+
+  if (alg === "magic-scan") {
+    const maxScan = Number(spec.maxScanBytes || 4096);
+    const hit = scanImageMagicOffset(rawBuf, maxScan);
+    if (hit) return { ok: true, kind: hit.kind, mode: alg, outBytes: rawBuf.length - hit.offset };
+    return { ok: false, reason: `magic-scan 在前 ${maxScan} 字节内未找到图片魔数`, fix: "增大 maxScanBytes（上限 4096）或确认封面并非加密而是前缀伪装" };
+  }
+
+  if (/^aes-(128|256)-(cbc|ecb)$/.test(alg)) {
+    if (rawBuf.length % 16 !== 0) {
+      return { ok: false, reason: `密文长度 ${rawBuf.length} 不是 16 字节整数倍，无法执行 ${alg}`, fix: "检查封面 URL 是否返回了报错页面、HTML 或未加密文件" };
+    }
+    const keyLen = alg.startsWith("aes-256") ? 32 : 16;
+    const isEcb = alg.endsWith("-ecb");
+    const key = decodeImageKeyMaterial(spec.key, keyLen, spec.keyEncoding);
+    const iv = isEcb ? null : decodeImageKeyMaterial(spec.iv, 16, spec.keyEncoding);
+    try {
+      const dec = crypto.createDecipheriv(alg, key, iv);
+      dec.setAutoPadding(false);
+      const plain = stripPkcs7Lenient(Buffer.concat([dec.update(rawBuf), dec.final()]));
+      const k = detectPlainImageKind(plain);
+      if (k) return { ok: true, kind: k, mode: alg, outBytes: plain.length };
+      return {
+        ok: false,
+        reason: `${alg} 解密后首 8 字节为 ${plain.subarray(0, 8).toString("hex")}，不是有效的 JPEG/PNG/WebP/GIF/AVIF 图片`,
+        fix: "核对 manifest.media.imageDecrypt 的 algorithm、key、iv 与 keyEncoding 是否与 probe-site.mjs 实测一致",
+      };
+    } catch (e) {
+      return { ok: false, reason: `${alg} 解密异常：${e.message}`, fix: "检查 key/iv 长度及编码（AES-128 需 16B，AES-256 需 32B）" };
+    }
+  }
+
+  return { ok: false, reason: `未知 imageDecrypt.algorithm：${alg}`, fix: "仅支持 aes-128-cbc/aes-128-ecb/aes-256-cbc/aes-256-ecb/xor/prefix-strip/magic-scan" };
+}
+
+function packAndRecheck(pkg, outDir) {
+  const t0 = Date.now();
+  const cleanPkg = {
+    schemaVersion: 1,
+    manifest: { ...pkg.manifest, runtime: { kind: pkg.manifest.runtime?.kind ?? "quickjs", entry: "inline" } },
+    code: pkg.code,
+    updateUrls: Array.isArray(pkg.updateUrls) ? pkg.updateUrls : [],
+  };
+  if (pkg.signature) cleanPkg.signature = pkg.signature;
+  validateSourcePackage(cleanPkg);
+  checkSourceScriptSyntax(cleanPkg.code);
+
+  const jsonText = `${JSON.stringify(cleanPkg, null, 2)}\n`;
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify(cleanPkg), "utf8"), { level: zlib.constants.Z_BEST_COMPRESSION });
+  const shareCode = `hghubx-src://${gz.toString("base64url")}`;
+  if (Buffer.byteLength(jsonText) > MAX_INPUT_BYTES) {
+    throw new VerifyError("输出 JSON 超过 2 MiB 上限", "精简 source.js 体积至 2 MiB 以内");
+  }
+  if (Buffer.byteLength(shareCode) > MAX_INPUT_BYTES) {
+    throw new VerifyError("分享口令超过 2 MiB 上限", "精简 source.js 体积");
+  }
+
+  const resolvedOut = path.resolve(outDir);
+  fs.mkdirSync(resolvedOut, { recursive: true });
+  const baseName = `${cleanPkg.manifest.id}-v${cleanPkg.manifest.version}`;
+  const jsonPath = path.join(resolvedOut, `${baseName}.json`);
+  const sharePath = path.join(resolvedOut, `${baseName}.share.txt`);
+  fs.writeFileSync(jsonPath, jsonText, "utf8");
+  fs.writeFileSync(sharePath, `${shareCode}\n`, "utf8");
+
+  // Read back and verify integrity
+  const reread = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+  validateSourcePackage(reread);
+  checkSourceScriptSyntax(reread.code);
+  const origHash = crypto.createHash("sha256").update(cleanPkg.code, "utf8").digest("hex");
+  const readHash = crypto.createHash("sha256").update(reread.code, "utf8").digest("hex");
+  if (origHash !== readHash) {
+    throw new VerifyError("打包回读校验失败：代码 SHA-256 不一致", "检查输出目录权限后重试");
+  }
+  return {
+    jsonPath,
+    sharePath,
+    bytes: Buffer.byteLength(jsonText),
+    shareChars: shareCode.length,
+    sha256Prefix: readHash.slice(0, 12),
+    ms: Date.now() - t0,
+  };
+}
+
+function displayWidth(str) {
+  let w = 0;
+  for (const ch of String(str)) w += ch.charCodeAt(0) > 0x7f ? 2 : 1;
+  return w;
+}
+
+function padDisplay(str, width) {
+  const s = String(str).trim();
+  return s + " ".repeat(Math.max(0, width - displayWidth(s)));
+}
+
+function deriveDefaultSearchKeyword(title) {
+  const cleaned = String(title || "").replace(/[^\u4e00-\u9fffA-Za-z0-9]/g, "");
+  return cleaned.length >= 2 ? cleaned.slice(0, 2) : "a";
+}
+
 async function main() {
+  const totalStart = Date.now();
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(USAGE);
@@ -821,28 +1447,54 @@ async function main() {
   const { pkg, entryLabel } = loadTargetPackage(args.target);
   const manifest = pkg.manifest;
   const warnings = [];
+  const rows = [];
   const report = {
     sourceId: manifest.id,
     version: manifest.version,
     checks: {},
     warnings,
   };
-  const log = (...parts) => { if (!args.json) console.log(...parts); };
+  const eq = "═".repeat(78);
+  const hr = "─".repeat(78);
+  const addRow = (status, label, ms, summary) => rows.push({ status, label, ms, summary });
 
-  // 1. Offline schema & syntax preflight
+  if (!args.json) {
+    console.log(eq);
+    console.log(` HGhubX 视频源验收报告  |  ${manifest.id} (v${manifest.version})`);
+    console.log(eq);
+    console.log(`  ${padDisplay("状态", 7)} ${padDisplay("检查项", 18)}   耗时   结果摘要`);
+    console.log(hr);
+  }
+  const emitRow = (status, label, ms, summary) => {
+    addRow(status, label, ms, summary);
+    if (!args.json) {
+      const tag = `[${status}]`.padEnd(7);
+      const msStr = `${ms}ms`.padStart(6);
+      console.log(`  ${tag} ${padDisplay(label, 18)} ${msStr}   ${summary}`);
+    }
+  };
+
+  // 1. Offline schema preflight + Stage 0 Batch Static Pre-flight (runs BEFORE vm.Script syntax check so ESM import/export gets an actionable fix card!)
+  let t0 = Date.now();
   validateSourcePackage(pkg);
-  checkSourceScriptSyntax(pkg.code, entryLabel);
-  report.checks.preflight = "ok";
-  log(`PASS preflight: ${manifest.id}@${manifest.version}`);
-
-  // 2. QuickJS forbidden API static scan
   const forbidden = scanForbiddenApis(pkg.code);
   if (forbidden.length > 0) {
-    const detail = forbidden.map((h) => `  L${h.line}: ${h.name} -> ${h.hint}`).join("\n");
-    throw new Error(`检测到 QuickJS 沙箱禁用 API：\n${detail}`);
+    const linesOut = forbidden.slice(0, 12).map((h, i) =>
+      `  ${i + 1}. [${h.code}] ${entryLabel}:${h.line} (${h.name})\n` +
+      `     源码：${h.src || "-"}\n` +
+      `     修法：${h.hint}`
+    ).join("\n");
+    const err = new VerifyError(
+      `STAGE 0 静态预检发现 ${forbidden.length} 处阻断错误（已跳过运行）：\n${linesOut}`,
+      `一次性修完以上 ${forbidden.length} 处后重跑 verify-source.mjs（已含完整修法，无需查看脚本源码）`,
+    );
+    err.isStage0 = true;
+    throw err;
   }
+  checkSourceScriptSyntax(pkg.code, entryLabel);
+  report.checks.preflight = "ok";
   report.checks.forbiddenScan = "ok";
-  log("PASS quickjs-scan: 0 forbidden globals");
+  emitRow("PASS", "静态契约与净度", Date.now() - t0, "Schema 合法，QuickJS 与宿主 API 零违规");
 
   const isOfflineSource =
     !(manifest.network?.origins?.length) &&
@@ -855,40 +1507,62 @@ async function main() {
 
   // 3. init
   if (typeof sandbox.exports?.init === "function") {
+    t0 = Date.now();
     const initRes = await sandbox.call("init", {});
     report.checks.init = initRes ?? { ok: true };
-    log("PASS init:", JSON.stringify(initRes));
+    emitRow("PASS", "插件初始化 init", Date.now() - t0, JSON.stringify(initRes));
   }
 
   // 4. home
   let sampleId = 0;
+  let sampleTitle = "";
   let sampleCover = "";
   if (manifest.capabilities?.home) {
+    t0 = Date.now();
     const h1 = await sandbox.call("home", { page: 1, size: 20 });
     if (!Array.isArray(h1?.items) || h1.items.length < 1) {
-      throw new Error("home({ page: 1 }) 必须返回至少 1 条条目（否则客户端检测不通过）");
+      throw new VerifyError(
+        "home({ page: 1 }) 必须返回至少 1 条条目（否则客户端检测不通过）",
+        "检查 home() 请求路径与响应数组提取逻辑，对照 probe-site.mjs 第 [2] 节样例字段",
+      );
     }
     assertPositiveSafeInt(h1.items[0].id, "home(1).items[0].id");
     sampleId = h1.items[0].id;
+    sampleTitle = String(h1.items[0].title || "");
     sampleCover = String(h1.items[0].cover || "");
     let dupWithPage1 = 0;
     if ((h1.pagination?.pages || 0) >= 2) {
       const h2 = await sandbox.call("home", { page: 2, size: 20 });
       const ids1 = new Set(h1.items.map((x) => x.id));
-      dupWithPage1 = (h2?.items || []).filter((x) => ids1.has(x.id)).length;
+      const h2Items = Array.isArray(h2?.items) ? h2.items : [];
+      dupWithPage1 = h2Items.filter((x) => ids1.has(x.id)).length;
+      if (h2Items.length >= 3 && dupWithPage1 === h2Items.length) {
+        throw new VerifyError(
+          `home() 第 2 页全部 ${h2Items.length} 条 ID 与第 1 页完全重复（假分页）`,
+          "核对分页参数名（page/pg/p）与 probe-site.mjs 分页实测一致，确保传入 page=2 能拿到下一页数据",
+        );
+      }
       if (dupWithPage1 > 0) warnings.push(`home 第 2 页与第 1 页存在 ${dupWithPage1} 条重复 ID`);
     }
     report.checks.home = { count: h1.items.length, firstId: sampleId, pagination: h1.pagination, dupWithPage1 };
-    log(`PASS home: ${h1.items.length} items, first=${sampleId} (${h1.items[0].title}), dupP2=${dupWithPage1}`);
+    emitRow("PASS", "首页与翻页去重", Date.now() - t0, `${h1.items.length} 条，首条=${sampleId}，第 2 页重复=${dupWithPage1}`);
   }
 
   // 5. search (hit + miss)
-  const sr = await sandbox.call("search", { q: args.search, page: 1, size: 10, kind: "video" });
-  if (sr?.keyword !== args.search) {
-    throw new Error(`search() 必须回传 keyword="${args.search}"，实际为 ${JSON.stringify(sr?.keyword)}`);
+  const searchKw = args.search || deriveDefaultSearchKeyword(sampleTitle);
+  t0 = Date.now();
+  const sr = await sandbox.call("search", { q: searchKw, page: 1, size: 10, kind: "video" });
+  if (sr?.keyword !== searchKw) {
+    throw new VerifyError(
+      `search() 必须回传 keyword="${searchKw}"，实际为 ${JSON.stringify(sr?.keyword)}`,
+      "在 search() 返回对象中固定写入 keyword: q",
+    );
   }
   if (!Array.isArray(sr?.items) || !sr?.pagination) {
-    throw new Error("search() 必须返回 { keyword, items, pagination }");
+    throw new VerifyError(
+      "search() 必须返回 { keyword, items, pagination }",
+      "按标准 Page 结构返回 { keyword: q, items, pagination: { page, pages, size, total } }",
+    );
   }
   if (!sampleId && sr.items[0]) {
     assertPositiveSafeInt(sr.items[0].id, "search.items[0].id");
@@ -898,140 +1572,217 @@ async function main() {
   const miss = await sandbox.call("search", { q: "__hghubx_no_match_998877__", page: 1, size: 10, kind: "video" });
   const missCount = Array.isArray(miss?.items) ? miss.items.length : -1;
   if (missCount > 0) warnings.push(`冷门乱码词搜索返回了 ${missCount} 条结果，请检查是否泄露了上游兜底热榜`);
-  report.checks.search = { query: args.search, hits: sr.items.length, missCount };
-  log(`PASS search: "${args.search}" -> ${sr.items.length} hits, miss -> ${missCount}`);
+  report.checks.search = { query: searchKw, hits: sr.items.length, missCount };
+  emitRow("PASS", "搜索命中与防兜底", Date.now() - t0, `命中("${searchKw}")=${sr.items.length} 条，乱码词=${missCount} 条`);
 
   // 6. Extended capabilities
   if (!args.skipExtended) {
     const cap = manifest.capabilities || {};
     if (cap.catalog?.categories && Array.isArray(manifest.catalog?.channels) && manifest.catalog.channels.length > 0) {
+      t0 = Date.now();
       const ch = manifest.catalog.channels.find((c) => c.kind !== "post") || manifest.catalog.channels[0];
       if (ch && ch.kind !== "post") {
         const firstSort = Array.isArray(ch.sorts) && ch.sorts.length
           ? (typeof ch.sorts[0] === "string" ? ch.sorts[0] : ch.sorts[0].key)
           : null;
         const catRes = await sandbox.call("category", { cate: ch.id, page: 1, size: 10, sort: firstSort, jsonOnly: false });
-        if (!Array.isArray(catRes?.items)) throw new Error(`category("${ch.id}") 未返回 items 数组`);
+        if (!Array.isArray(catRes?.items)) throw new VerifyError(`category("${ch.id}") 未返回 items 数组`, "返回 { items, pagination }");
         report.checks.category = { cate: ch.id, count: catRes.items.length };
-        log(`PASS category("${ch.id}"): ${catRes.items.length} items`);
+        emitRow("PASS", "分类列表扩展  ", Date.now() - t0, `cate="${ch.id}" -> ${catRes.items.length} 条`);
       }
     }
     if (cap.catalog?.rankings) {
+      t0 = Date.now();
       const rk = await sandbox.call("rank", { kind: "hot" });
-      if (!Array.isArray(rk?.items)) throw new Error("rank({ kind: 'hot' }) 未返回 items 数组");
+      if (!Array.isArray(rk?.items)) throw new VerifyError("rank({ kind: 'hot' }) 未返回 items 数组", "返回 { type, items } 且条目含正整数 video_id");
       if (rk.items[0]) assertPositiveSafeInt(rk.items[0].video_id, "rank.items[0].video_id");
       const sh = await sandbox.call("searchHot", {});
-      if (!Array.isArray(sh?.items)) throw new Error("searchHot({}) 未返回 items 数组");
+      if (!Array.isArray(sh?.items)) throw new VerifyError("searchHot({}) 未返回 items 数组", "同时导出 searchHot() 返回 { items: [{ video_id, title, plays }] }");
       if (sh.items[0]) assertPositiveSafeInt(sh.items[0].video_id, "searchHot.items[0].video_id");
       report.checks.rankings = { rankCount: rk.items.length, searchHotCount: sh.items.length };
-      log(`PASS rankings: rank=${rk.items.length}, searchHot=${sh.items.length}`);
+      emitRow("PASS", "榜单与热搜扩展", Date.now() - t0, `rank=${rk.items.length}，searchHot=${sh.items.length}`);
     }
     if (cap.catalog?.tags) {
+      t0 = Date.now();
       const tg = await sandbox.call("tags", {});
       const ht = await sandbox.call("hotTags", {});
       const firstTag = tg?.categories?.[0]?.tags?.[0]?.name || ht?.items?.[0]?.name;
       let tvCount = 0;
       if (firstTag) {
         const tv = await sandbox.call("tagVideos", { tag: firstTag, page: 1, size: 10, sort: null });
-        if (!Array.isArray(tv?.items)) throw new Error(`tagVideos("${firstTag}") 未返回 items 数组`);
+        if (!Array.isArray(tv?.items)) throw new VerifyError(`tagVideos("${firstTag}") 未返回 items 数组`, "tagVideos 按 TagItem.name（显示名）查询并返回 Page");
         tvCount = tv.items.length;
       }
       report.checks.tags = { groups: tg?.categories?.length || 0, hot: ht?.items?.length || 0, sampleTag: firstTag || "", tvCount };
-      log(`PASS tags: groups=${tg?.categories?.length || 0}, hot=${ht?.items?.length || 0}, tagVideos("${firstTag || ""}")=${tvCount}`);
+      emitRow("PASS", "标签体系扩展  ", Date.now() - t0, `分组=${tg?.categories?.length || 0}，热门=${ht?.items?.length || 0}，样本="${firstTag || ""}"(${tvCount})`);
     }
     if (cap.catalog?.topics) {
+      t0 = Date.now();
       const tp = await sandbox.call("topics", {});
-      if (!Array.isArray(tp?.items)) throw new Error("topics({}) 未返回 items 数组");
+      if (!Array.isArray(tp?.items)) throw new VerifyError("topics({}) 未返回 items 数组", "若不支持专题请在 manifest.capabilities.catalog 显式设 topics: false");
       if (tp.items[0]?.slug) {
         const td = await sandbox.call("topic", { slug: tp.items[0].slug, page: 1, size: 10 });
-        if (!Array.isArray(td?.videos?.items)) throw new Error("topic() 未返回 videos.items");
+        if (!Array.isArray(td?.videos?.items)) throw new VerifyError("topic() 未返回 videos.items", "返回 { topic, videos: Page }");
       }
       report.checks.topics = { count: tp.items.length };
-      log(`PASS topics: ${tp.items.length} items`);
+      emitRow("PASS", "专题列表扩展  ", Date.now() - t0, `${tp.items.length} 个专题`);
     }
     if (cap.posts) {
+      t0 = Date.now();
       const ps = await sandbox.call("posts", { page: 1, size: 10, sort: null });
-      if (!Array.isArray(ps?.items)) throw new Error("posts() 未返回 items 数组");
+      if (!Array.isArray(ps?.items)) throw new VerifyError("posts() 未返回 items 数组", "返回 { items, pagination }");
       if (ps.items[0]) {
         assertPositiveSafeInt(ps.items[0].id, "posts.items[0].id");
         await sandbox.call("post", { id: ps.items[0].id });
       }
       report.checks.posts = { count: ps.items.length };
-      log(`PASS posts: ${ps.items.length} items`);
+      emitRow("PASS", "图文帖子扩展  ", Date.now() - t0, `${ps.items.length} 条`);
     }
   }
 
-  if (!sampleId) throw new Error("home() 与 search() 均未返回可测试的 sampleId");
+  if (!sampleId) {
+    throw new VerifyError("home() 与 search() 均未返回可测试的 sampleId", "检查列表/搜索响应解析，确保返回至少 1 条正整数 id 条目");
+  }
 
   // 7. Cold sandbox direct detail + playback (no shared in-memory state!)
+  t0 = Date.now();
   const coldSandbox = createStrictSandbox(pkg, entryLabel, storage, stats);
   const det = await coldSandbox.call("detail", { id: sampleId });
   if (!det || !Array.isArray(det.episodes) || det.episodes.length < 1) {
-    throw new Error("冷沙箱 detail({ id }) 未返回有效 episodes");
+    throw new VerifyError(
+      "冷沙箱 detail({ id }) 未返回有效 episodes",
+      "检查 detail() 响应解析，确保 episodes 非空且每集含正整数 ep_num（从 1 起）",
+    );
   }
   assertPositiveSafeInt(det.episodes[0].ep_num, "detail.episodes[0].ep_num");
   let unknownThrew = false;
+  let unknownResult = null;
   try {
-    await coldSandbox.call("detail", { id: 9007199254740001 });
+    unknownResult = await coldSandbox.call("detail", { id: 9007199254740001 });
   } catch {
     unknownThrew = true;
   }
-  if (!unknownThrew) warnings.push("detail() 传入不存在的 ID 时未抛错（请勿回退列表第 1 条）");
+  if (!unknownThrew) {
+    if (!isOfflineSource && unknownResult && unknownResult.id === sampleId) {
+      throw new VerifyError(
+        `detail() 传入不存在的 ID 时未抛错，反而回退返回了样本影片 id=${sampleId}`,
+        "检查上游错误信封（如 status === 0 或空 list）并 throw makeUserError(\"未找到该影片\")，严禁回退第 1 条",
+      );
+    }
+    warnings.push("detail() 传入不存在的 ID 时未抛错（请校验上游错误信封如 status===0 并 throw，勿回退第 1 条）");
+  }
   report.checks.coldDetail = { id: det.id, title: det.title, episodes: det.episodes.length, firstEp: det.episodes[0].ep_num, unknownThrew };
-  log(`PASS cold detail: id=${det.id}, episodes=${det.episodes.length}, firstEp=${det.episodes[0].ep_num}`);
+  emitRow("PASS", "冷沙箱详情直开", Date.now() - t0, `id=${det.id}，${det.episodes.length} 集，未知 ID 抛错=${unknownThrew}`);
+  if (!sampleCover && det?.cover) sampleCover = String(det.cover);
 
   if (!args.skipExtended && manifest.capabilities?.detail?.related) {
+    t0 = Date.now();
     const rel = await coldSandbox.call("related", { id: sampleId });
-    if (!Array.isArray(rel?.items)) throw new Error("related({ id }) 未返回 items 数组");
+    if (!Array.isArray(rel?.items)) throw new VerifyError("related({ id }) 未返回 items 数组", "返回 { items: VideoCard[] }");
     report.checks.related = { count: rel.items.length };
-    log(`PASS related: ${rel.items.length} items`);
+    emitRow("PASS", "相关推荐扩展  ", Date.now() - t0, `${rel.items.length} 条`);
   }
   if (!args.skipExtended && manifest.capabilities?.detail?.comments) {
+    t0 = Date.now();
     const cmt = await coldSandbox.call("comments", { id: sampleId, ep: det.episodes[0].ep_num, page: 1, size: 10 });
-    if (!Array.isArray(cmt?.items) || !cmt?.pagination) throw new Error("comments() 未返回 { ep, items, pagination }");
+    if (!Array.isArray(cmt?.items) || !cmt?.pagination) throw new VerifyError("comments() 未返回 { ep, items, pagination }", "返回 { ep, items, pagination }");
     report.checks.comments = { count: cmt.items.length };
-    log(`PASS comments: ${cmt.items.length} items`);
+    emitRow("PASS", "评论列表扩展  ", Date.now() - t0, `${cmt.items.length} 条`);
   }
 
-  // 8. Cover & playback live media probe
+  // 8. Cover (HTTP + 1:1 Rust-parity magic & imageDecrypt check) & playback live media probe
   if (sampleCover && !/^https:\/\//i.test(sampleCover) && !sampleCover.startsWith("data:image/")) {
-    throw new Error(`封面 URL 必须是完整 https:// 地址（禁止相对路径或 http://）：${sampleCover}`);
+    throw new VerifyError(
+      `封面 URL 必须是完整 https:// 地址（禁止相对路径或 http://）：${sampleCover}`,
+      "在 absHttpsUrl() 中将相对路径补全为 https:// 绝对地址",
+    );
+  }
+  if (sampleCover.includes("#")) {
+    warnings.push("封面 URL 仍包含 # 片段（建议去掉 # 后缀，并将 #fb= 备用地址放入 cover_fallbacks）");
   }
   if (!args.skipMedia && !isOfflineSource) {
-    if (/^https:\/\//i.test(sampleCover)) {
+    if (!sampleCover) {
+      warnings.push("首页与详情均未返回封面 URL（请核对封面字段映射，避免客户端列表卡片缺图）");
+    } else if (/^https:\/\//i.test(sampleCover)) {
+      t0 = Date.now();
+      const cleanCover = sampleCover.split("#")[0];
       const defaultOrigin = (manifest.network?.origins || []).find((o) => !o.includes("*")) || "";
       const imgHeaders = manifest.media?.imageHeaders || {};
-      const rc = await fetch(sampleCover, {
-        headers: {
-          "User-Agent": imgHeaders["User-Agent"] || "Mozilla/5.0",
-          ...(imgHeaders.Referer ? { Referer: imgHeaders.Referer } : (defaultOrigin ? { Referer: `${defaultOrigin}/` } : {})),
-        },
-      });
+      const imgHeaderAllowedOrigins = manifest.media?.imageHosts?.length
+        ? manifest.media.imageHosts
+        : [...(manifest.network?.origins || []), ...(manifest.network?.mediaOrigins || [])];
+      const allowCustomImgHeaders = Object.keys(imgHeaders).length > 0 && originAllowed(cleanCover, imgHeaderAllowedOrigins);
+      const customImgRef = allowCustomImgHeaders && Boolean(imgHeaders.Referer);
+      const coverHeaders = {
+        "User-Agent": (allowCustomImgHeaders && imgHeaders["User-Agent"]) || "Mozilla/5.0",
+        ...(customImgRef ? { Referer: imgHeaders.Referer } : (defaultOrigin ? { Referer: `${defaultOrigin}/` } : {})),
+      };
+      const rc = await fetchMediaWithRefererFallback(cleanCover, coverHeaders, customImgRef, defaultOrigin);
       const cb = Buffer.from(await rc.arrayBuffer());
-      const inMedia = originAllowed(sampleCover, manifest.network?.mediaOrigins);
-      report.checks.coverProbe = { status: rc.status, bytes: cb.length, inMediaOrigins: inMedia };
-      if (!rc.ok || cb.length === 0) throw new Error(`封面探活失败：HTTP ${rc.status} (${sampleCover})`);
-      if (!inMedia) warnings.push(`封面域名未声明在 manifest.network.mediaOrigins：${new URL(sampleCover).origin}`);
-      log(`PASS cover probe: HTTP ${rc.status}, ${cb.length} bytes, inMediaOrigins=${inMedia}`);
+      const finalCoverUrl = rc.url || cleanCover;
+      const inMediaInitial = originAllowed(cleanCover, manifest.network?.mediaOrigins);
+      const inMediaFinal = originAllowed(finalCoverUrl, manifest.network?.mediaOrigins);
+      const inMedia = inMediaInitial && inMediaFinal;
+      if (!rc.ok || cb.length === 0) {
+        throw new VerifyError(
+          `封面探活失败：HTTP ${rc.status} (${cleanCover})`,
+          "检查封面 URL 拼接或配置 manifest.media.imageHeaders.Referer",
+        );
+      }
+      const decCheck = verifyCoverBytesWithSpec(cb, manifest.media?.imageDecrypt);
+      report.checks.coverProbe = {
+        status: rc.status,
+        bytes: cb.length,
+        inMediaOrigins: inMedia,
+        imageKind: decCheck.kind || null,
+        decryptMode: decCheck.mode || null,
+      };
+      if (!decCheck.ok) {
+        throw new VerifyError(decCheck.reason, decCheck.fix);
+      }
+      if (decCheck.warn) warnings.push(decCheck.warn);
+      if (!inMedia) {
+        const covOrig = new URL(inMediaInitial ? finalCoverUrl : cleanCover).origin;
+        throw new VerifyError(
+          `封面域名未声明在 manifest.network.mediaOrigins：${covOrig}`,
+          `将 "${covOrig}"（或对应通配符子域）加入 manifest.network.mediaOrigins`,
+        );
+      }
+      emitRow("PASS", "封面魔数与解密", Date.now() - t0, `HTTP ${rc.status}，${decCheck.mode} -> ${decCheck.kind} (${decCheck.outBytes} B)`);
     }
 
     if (manifest.capabilities?.playback?.hls || manifest.capabilities?.playback?.mp4) {
+      t0 = Date.now();
       const pb = await coldSandbox.call("playback", { id: sampleId, ep: det.episodes[0].ep_num });
       const playUrl = pb?.video_url || pb?.streams?.main || pb?.video_url_hevc || pb?.streams?.hevc || "";
       const hasInline = typeof pb?.playlist === "string" && pb.playlist.trim().startsWith("#EXTM3U");
       if (!hasInline && !/^https:\/\//i.test(playUrl)) {
-        throw new Error(`playback() 未返回有效的 https:// 地址或内联 playlist：${JSON.stringify(playUrl)}`);
+        throw new VerifyError(
+          `playback() 未返回有效的 https:// 地址或内联 playlist：${JSON.stringify(playUrl)}`,
+          "核对 playback() 请求路径与返回字段（video_url 与 streams.main）",
+        );
       }
       if (/^\/(hls|seg|img)\b/i.test(playUrl)) {
-        throw new Error("playback() 不得返回客户端本地媒体代理前缀（/hls、/seg、/img）");
+        throw new VerifyError(
+          "playback() 不得返回客户端本地媒体代理前缀（/hls、/seg、/img）",
+          "直接返回上游原始 https:// 播放地址",
+        );
       }
       const probe = await probeMedia(manifest, pb);
       report.checks.playbackProbe = probe;
-      if (!probe.ok) throw new Error(`播放真链探活失败：${JSON.stringify(probe)}`);
-      if (probe.unlisted?.length) {
-        throw new Error(`以下播放媒体域名未声明在 manifest.network.mediaOrigins：${probe.unlisted.join(", ")}`);
+      if (!probe.ok) {
+        throw new VerifyError(
+          `播放真链探活失败（阶段=${probe.stage}，HTTP ${probe.status}）`,
+          "核对播放地址是否过期/需防盗链头（在 playback() 返回 headers: { Referer }）或非真实流地址",
+        );
       }
-      log(`PASS cold playback: stage=${probe.stage}, HTTP ${probe.status}, ${probe.bytes} bytes`);
+      if (probe.unlisted?.length) {
+        throw new VerifyError(
+          `以下播放媒体域名未声明在 manifest.network.mediaOrigins：${probe.unlisted.join(", ")}`,
+          `将上述域名（或 https://*.主域）补入 manifest.network.mediaOrigins`,
+        );
+      }
+      emitRow("PASS", "冷沙箱播放真链", Date.now() - t0, `${probe.stage} HTTP ${probe.status} (${probe.bytes} B)，mediaOrigins 全覆盖`);
     }
   }
 
@@ -1040,18 +1791,47 @@ async function main() {
   }
   report.storageKeys = storage.size;
 
+  // 9. Optional --pack <out-dir> (only when all checks above passed!)
+  if (args.packDir) {
+    const packed = packAndRecheck(pkg, args.packDir);
+    report.packed = packed;
+    emitRow("PASS", "单文件打包自检", packed.ms, `回读一致 sha256=${packed.sha256Prefix} (${packed.bytes} B)`);
+  }
+
+  const totalSec = ((Date.now() - totalStart) / 1000).toFixed(2);
   if (args.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
+    console.log(hr);
     if (warnings.length) {
-      console.log("\nWARN 建议排查：");
-      for (const w of warnings) console.log(`  - ${w}`);
+      console.log("  [WARN] 建议排查：");
+      for (const w of warnings) console.log(`         - ${w}`);
+      console.log(hr);
     }
-    console.log(`\nALL VERIFY CHECKS PASSED (${manifest.id}@${manifest.version}, storageKeys=${storage.size})`);
+    console.log(`  汇总：${rows.length} 通过 / 0 失败  |  耗时：${totalSec}s  |  storageKeys=${storage.size}`);
+    if (report.packed) {
+      console.log(`  成品：${report.packed.jsonPath}`);
+    }
+    console.log(eq);
   }
 }
 
 main().catch((err) => {
-  console.error(`verify-source 失败：${err?.message || err}`);
+  const hr = "─".repeat(78);
+  const eq = "═".repeat(78);
+  if (err?.isStage0) {
+    console.error(`  [FAIL]  ${err.message}`);
+    console.error(hr);
+    console.error(`  下一步：${err.fixHint}`);
+    console.error(eq);
+    process.exit(1);
+  }
+  console.error(hr);
+  console.error(`  [FAIL]  验收失败`);
+  console.error(`          原因：${err?.message || err}`);
+  if (err?.fixHint) {
+    console.error(`          修法：${err.fixHint}`);
+  }
+  console.error(eq);
   process.exit(1);
 });
