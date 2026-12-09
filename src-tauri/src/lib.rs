@@ -2,6 +2,7 @@ mod api;
 mod apple_proxy;
 mod authors;
 mod cache;
+mod categories;
 mod env;
 pub(crate) mod i18n_err;
 mod i18n_packs;
@@ -901,6 +902,7 @@ pub fn run() {
             api::feed::api_tag_videos,
             api::feed::api_post_tag,
             api::feed::api_category,
+            categories::api_categories,
             api::feed::api_rank,
             api::feed::api_search,
             api::feed::api_search_hot,
