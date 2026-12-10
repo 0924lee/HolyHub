@@ -20,5 +20,5 @@
 - 感谢代码贡献者 @zxsos。
 
 ## 验证
-- 主线合入全部 PR（#648、#649、#650、#651）后 CI 全绿：[TV CI #48568549966](https://github.com/zxsos/HGhubX/actions/runs/48568549966)、[标准版 CI #48568550268](https://github.com/zxsos/HGhubX/actions/runs/48568550268)、[Publish i18n Packs #48569917230](https://github.com/zxsos/HGhubX/actions/runs/48569917230)。
+- 主线合入全部 PR（#648、#649、#650、#651、#652）后 CI 全绿：[TV CI #48572826302](https://github.com/zxsos/HGhubX/actions/runs/48572826302)、[标准版 CI #48572826148](https://github.com/zxsos/HGhubX/actions/runs/48572826148)、[Publish i18n Packs #48572826194](https://github.com/zxsos/HGhubX/actions/runs/48572826194)。
 - 发布前本地版本与门禁核验：`node scripts/check-version-sync.mjs --target all`、`node scripts/check-doc-links.mjs`、`node scripts/check-shell-purity.mjs`、`node scripts/check-i18n.mjs`、`node scripts/check-size-budgets.mjs`、`node scripts/check-apple-workflows.mjs` 全部退出 `0`。
