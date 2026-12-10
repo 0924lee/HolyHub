@@ -122,12 +122,4 @@ https://github.com/user-attachments/assets/26d91b0a-4b35-4c0f-bff6-7222ebc0e89e
 
 ## 许可证
 
-本项目自 `v1.1.0` 起采用 [PolyForm Noncommercial License 1.0.0](LICENSE) —— **仅限非商业用途**。
-
-- **允许**：个人学习、研究、自用、爱好项目及在非营利组织内部使用；允许自由修改、二次开发。
-- **禁止**：任何商业用途，包括但不限于打包出售、接入付费/会员/广告变现、作为收费服务或商业产品的一部分分发。
-- **保留声明**：分发本项目或其修改版时，必须附带许可证全文（或 [LICENSE](LICENSE) 链接）以及下方的 `Required Notice` 声明行：
-
-```text
-Required Notice: Copyright (c) 2026 HGhubX contributors (https://github.com/zxsos/HGhubX)
-```
+本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（仅限非商业用途），完整条款与必留声明见 [`LICENSE`](LICENSE)。
