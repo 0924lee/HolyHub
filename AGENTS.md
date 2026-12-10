@@ -43,12 +43,12 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 ### 前端
 
 - `src/editionEntry.ts`、`src/legacyRuntime.ts`、`src/main.tsx`：加载旧版 WebView 垫片，按构建变体挂载标准版或 `src/tv/`（Android TV 版）；标准版由 `main.tsx` 挂载启动门并按需加载 `src/app/AcceptedApp.tsx`，在协议确认后装配 `AppProvider`、视频源引导门（`SourceGate`）、深链/更新监听与自动选线。
-- `src/app/`：`AcceptedApp.tsx` 与 `App.tsx` 负责应用装配、页面栈、桌面/移动布局和全局交互；`DemoSourceBanner.tsx` 展示离线示例源提示条；`shell/` 放窗口控件，`startup/` 放启动门与视频源引导。
+- `src/app/`：`AcceptedApp.tsx` 与 `App.tsx` 负责应用装配、页面栈、桌面/移动布局和全局交互；`DemoSourceBanner.tsx` 展示离线示例源提示条，`SourceImportPrompt.tsx` 负责深链与本地文件导入预览；`shell/` 放窗口控件，`startup/` 放启动门与视频源引导。
 - `src/features/`：按 `account/authors/category/discover/feed/playback/posts/search/settings` 归组页面、
   专属组件与 hooks。Feed 的详情/评论/选集面板、设置页的线路/代理/视频源控件都随功能放置。
 - `src/tv/`：独立 Android TV 版页面、焦点导航、本地片库与播放界面。
 - `src/shared/`：`api`（IPC 与响应类型）、`model`（应用/账号/内容偏好状态）、`network`（自动选线）、
-  `storage`（存储键与协议版本）、`i18n`（界面多语言）、`diagnostics`、`lib`、`ui`（跨功能控件）。
+  `storage`（存储键与协议版本）、`i18n`（界面多语言）、`lan`（跨平台局域网互联状态与同步）、`diagnostics`、`lib`、`ui`（跨功能控件与 `VirtualMediaGrid`）。
 - `src/shared/model/store.tsx` 仍聚合导航、账号与播放偏好；这次目录迁移没有拆 Provider。
   `shared/ui` 可消费 `shared/model`，不是独立的无状态控件库。
 - 依赖以 `app → features/shared`、`features → shared` 为主；现有 `feed/posts → playback`、
@@ -60,12 +60,11 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 
 - `src-tauri/src/api/`：Tauri 业务 command（全部委托给当前激活的视频源插件，不内置上游 HTTP endpoint），按 `account/feed/video/interact/update/platform/lines` 分文件；GitHub Release 更新检查、版本对比与应用内下载安装位于顶层 `src-tauri/src/updater.rs` 与 `src-tauri/src/updater/`。
 - `src-tauri/src/net/`：`line`（线路状态）、`proxy_env`、`client`（客户端缓存/DNS/GET）、
-  `redact`、`edge`（重试/媒体字节下载，无站点 API 信封）；共享 statics 和测试在 `mod.rs`/`tests.rs`；网络诊断与草稿代理探测位于顶层 `src-tauri/src/net_diag.rs`。
-- `src-tauri/src/media/`：图片、HLS、分片、Range、响应整形和本地媒体协议入口；配套 DNS、预取与统计位于顶层 `media_dns.rs`、`media_prefetch.rs`、`media_stats.rs`。
+  `redact`、`edge`（重试/媒体字节下载，无站点 API 信封）；共享 statics 和测试在 `mod.rs`/`tests.rs`；连接池、网络诊断与草稿代理探测位于顶层 `src-tauri/src/net_pool.rs` 与 `src-tauri/src/net_diag.rs`。
+- `src-tauri/src/media/`：图片、HLS、分片、Range、响应整形和本地媒体协议入口；配套 DNS、预取、Range 流式传输、引用/改写、解包、解密（含 CENC）与统计位于顶层 `media_dns.rs`、`media_prefetch.rs`、`media_range.rs`、`media_referer.rs`、`media_unwrap.rs`、`media_decrypt.rs`、`media_cenc.rs`、`media_stats.rs`。
 - `src-tauri/src/lines/`：`mirror`、`probe` 负责源声明固定线路/镜像发现委托/自定义线路、探测与自动选线；由源插件 `discoverMirrors` 提供镜像，Rust 不内置发布页解析。
-- `src-tauri/src/source/`：QuickJS 视频源插件沙箱、manifest/capabilities、Ed25519 验签、存储、MacCMS/TVBox 站点订阅解析（`subscription.rs`）、跨平台局域网互联与旧版 TV 双向同步（`lan/`、`peer_store.rs`）；顶层 `src-tauri/src/authors.rs` 承载作者目录命令。
-- `src-tauri/src/ios_layout.rs`、`ios_media_http.rs`、`ios_duo_fold.m`、`apple_proxy.rs`、`linux_http.rs`、`linux_webview.rs`、
-  `macos_titlebar.rs`：按 `cfg` 编译的平台壳；Windows/Android/HarmonyOS（`target_env = "ohos"`）的壳逻辑部分在 `lib.rs` 与前端。
+- `src-tauri/src/source/`：QuickJS 视频源插件沙箱、加密原语（`crypto.rs`）、浏览器取页与挑战凭证（`browser_fetch*.rs`、`clearance.rs`）、manifest/capabilities、Ed25519 验签、存储、MacCMS/TVBox 站点订阅解析（`subscription.rs`）、跨平台局域网互联与旧版 TV 双向同步（`lan/`、`peer_store.rs`）；顶层 `src-tauri/src/authors.rs` 与 `src-tauri/src/categories.rs` 分别承载作者目录与分类命令。
+- `src-tauri/src/ios_layout.rs`、`ios_media_http.rs`、`ios_duo_fold.m`、`ios_file_open.m`、`ios_media_session.*`、`ios_browser_fetch.*`、`ios_source_browser.*`、`apple_proxy.rs`、`macos_titlebar.rs`、`macos_browser_fetch.m`、`linux_http.rs`、`linux_webview.rs`、`linux_activation.rs`、`ohos_window.rs`、`ohos_media.rs`、`ohos_haptic.rs`：按 `cfg` 编译的平台壳；Windows/Android/HarmonyOS（`target_env = "ohos"`）的壳逻辑部分在 `lib.rs` 与前端。
 - `src-tauri/src/session.rs`、`cache.rs`、`env.rs`、`proxy.rs`、`logging.rs`、`playback_log.rs`、`network_policy.rs`、`i18n_err.rs`、`i18n_packs/`：
   当前的 state/安全/代理/多语言包与后端语义键基础设施；逻辑上归 `state`，物理上尚未收进目录。
 - `src-tauri/src/lib.rs`：负责插件、状态、窗口、协议、少量宿主命令（`media_http_origin`、`sync_ios_layout`、`set_back_intercept`）、深链分发和 `generate_handler!` wiring。
@@ -83,9 +82,7 @@ CI 是验证记录。常规全量校验（`make check`、`pnpm test:smoke`、`ma
 4. **播放恢复有上限。** 每个连续故障期最多 4 次 HLS 恢复；只处理 fatal network/media；
    `MANIFEST_LOAD_ERROR`/`MANIFEST_LOAD_TIMEOUT` 用 `loadSource`，其他用 `startLoad(time)`；
    页面被覆盖时不发恢复请求；保留播放时间、倍速和显式暂停意图。
-5. **媒体只走本地路由。** 前端只把 `/img`、`/hls`、`/seg` 交给本地协议；iOS AVFoundation
-   只使用 `media_http_origin()` 启动的 capability loopback；Linux GStreamer 只使用
-   `127.0.0.1:17650`。不得把这些路由扩成通用开放代理或任意路径转发。
+5. **媒体只走本地路由。** 前端只把 `/img`、`/hls`、`/seg` 交给本地协议；iOS AVFoundation 与 HarmonyOS 原生直连媒体只使用 `media_http_origin()` 启动的 capability loopback；Linux GStreamer 只使用 `127.0.0.1:17650`。不得把这些路由扩成通用开放代理或任意路径转发。
 6. **安全模式默认开启。** 外部 URL 要经过 scheme/主机/IP 检查、DNS 固定和逐跳重定向检查；
    禁止 HTTPS 降级和普通内网/回环目标（FakeIP 例外）；不得为新功能放宽 CSP、Origin 白名单或
    `trusted_auth_origin`。
