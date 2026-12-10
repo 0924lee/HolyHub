@@ -786,7 +786,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
       }
       armIosAudioGuard();
       const seq = ++playPrepSeqRef.current;
-      const prep = beginIosAudioPlaybackPrep(backgroundPlayRef.current, true);
+      const prep = beginIosAudioPlaybackPrep(backgroundPlayRef.current, true, video.readyState < 3);
       return prep.done.then(() => {
         const stillValid = playPrepSeqRef.current === seq
           && videoRef.current === video
@@ -1064,7 +1064,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     cancelPendingMutedPrep(false);
     pendingMutedRef.current = false;
     armMuteGuard();
-    const prep = beginIosAudioPlaybackPrep(backgroundPlayRef.current, true);
+    const prep = beginIosAudioPlaybackPrep(backgroundPlayRef.current, true, v.readyState < 3);
     pendingMutedFinishRef.current = prep.finish;
     void prep.done.then(() => {
       if (muteSyncSeqRef.current !== seq) {
